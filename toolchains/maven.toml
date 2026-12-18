@@ -1,0 +1,5 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Java and Kotlin with Maven; every module has its own target/.
+name = "maven"
+markers = ["pom.xml"]
+build = ["target"]

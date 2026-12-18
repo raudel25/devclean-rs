@@ -1,0 +1,24 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# pip, Poetry, Pipenv, uv, tox and Jupyter.
+name = "python"
+markers = [
+    "pyproject.toml",
+    "requirements.txt",
+    "setup.py",
+    "setup.cfg",
+    "Pipfile",
+    "tox.ini",
+]
+light = [
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytype",
+    ".pyre",
+    ".hypothesis",
+    "htmlcov",
+    ".coverage",
+]
+build = ["build", "dist", ".eggs", "*.egg-info", ".tox", ".nox"]
+deps = [".venv", "venv", { path = "env", requires = "pyvenv.cfg" }]
+anywhere = ["__pycache__", ".ipynb_checkpoints"]

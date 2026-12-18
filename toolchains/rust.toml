@@ -1,0 +1,6 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Only workspace roots and standalone crates have a target/.
+name = "rust"
+markers = ["Cargo.toml"]
+light = ["target/*/incremental", "target/*/*/incremental"]
+build = ["target"]

@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 use devclean_rs::commands::{self, XcodeOptions};
 use devclean_rs::fsutil;
 use devclean_rs::level::Level;
+use devclean_rs::toolchains::{self, Registry, ToolchainSpec};
 
 const ABOUT: &str = "Reclaim disk space from developer projects and Xcode";
 
@@ -25,7 +26,8 @@ Levels (each includes the previous one):
   all     dependencies (node_modules, Pods, .venv, vendor...)
 
 'devclean toolchains' lists every toolchain with its markers and what each
-level deletes. Lock files are never removed.";
+level deletes; you can add your own (see 'devclean toolchains --help').
+Lock files are never removed.";
 
 #[derive(Parser)]
 #[command(name = "devclean", version, about = ABOUT, long_about = LONG_ABOUT)]
@@ -58,12 +60,44 @@ enum Cmd {
         #[arg(short, long)]
         force: bool,
     },
-    /// List the supported toolchains: their marker files and what each level deletes
-    Toolchains,
+    /// List the toolchains (built in and yours): their marker files and what each level deletes
+    #[command(long_about = TOOLCHAINS_ABOUT)]
+    Toolchains {
+        #[command(subcommand)]
+        action: Option<ToolchainCmd>,
+    },
     /// Xcode data in ~/Library (macOS): DerivedData, device support, simulators, archives
     #[command(long_about = XCODE_ABOUT)]
     Xcode(XcodeArgs),
 }
+
+const TOOLCHAINS_ABOUT: &str = "\
+List the toolchains in effect: their marker files and what each level deletes.
+
+Toolchains are TOML files. Besides the built-in ones, devclean reads:
+
+  ~/.config/devclean/toolchains/*.toml   one toolchain per file
+  ~/.config/devclean/config.toml         disable = [\"latex\"], [[toolchain]] tables
+  .devclean.toml                         in any directory, for that tree
+
+($XDG_CONFIG_HOME replaces ~/.config.) A toolchain with the name of another
+replaces it. A toolchain file looks like:
+
+  name = \"dart-frog\"
+  markers = [\"dart_frog.yaml\"]          # or \"*.ext\", or \"sub/file\"
+  light = [\".dart_frog/cache\"]          # caches
+  build = [\"build\", \"*.o\"]             # build output
+  deps = [{ path = \"env\", requires = \"pyvenv.cfg\" }]   # dependencies
+  anywhere = [\"__pycache__\"]            # cache folders found anywhere
+
+Rules are refused if they leave the project, match every name, or match git
+files, .env files, lock files or the toolchain's markers; and every path must
+still be ignored by git and hold nothing tracked.
+
+  devclean toolchains new dart-frog --marker dart_frog.yaml --build .dart_frog
+  devclean toolchains add file.toml        # validate and install a file
+  devclean toolchains remove dart-frog
+  devclean toolchains check file.toml --on some/project   # try it: a dry run";
 
 const XCODE_ABOUT: &str = "\
 Xcode data in ~/Library (macOS). Without a level, it only reports.
@@ -78,6 +112,51 @@ Xcode data in ~/Library (macOS). Without a level, it only reports.
 Archives hold the dSYMs that symbolicate crash reports of released builds:
 they are only deleted with --archives, only those older than --older-than,
 and the newest archive of each app is always kept.";
+
+#[derive(Subcommand)]
+enum ToolchainCmd {
+    /// List the toolchains in effect (the default)
+    List,
+    /// Create a toolchain in your configuration from the command line
+    New {
+        /// Its name: lowercase letters, digits, - or _
+        name: String,
+        /// A file that marks a project: a name, "*.ext" or "sub/file" (repeatable)
+        #[arg(long = "marker", value_name = "FILE", required = true)]
+        markers: Vec<String>,
+        /// A cache path, deleted at level light (repeatable)
+        #[arg(long, value_name = "PATH")]
+        light: Vec<String>,
+        /// A build output path, deleted at level build (repeatable)
+        #[arg(long, value_name = "PATH")]
+        build: Vec<String>,
+        /// A dependency path, deleted at level all (repeatable)
+        #[arg(long, value_name = "PATH")]
+        deps: Vec<String>,
+        /// Replace a toolchain of yours with the same name
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Validate a toolchain file and install it in your configuration
+    Add {
+        /// The toolchain file (.toml)
+        file: PathBuf,
+        /// Replace a toolchain of yours with the same name
+        #[arg(short, long)]
+        force: bool,
+    },
+    /// Remove a toolchain of yours (built-in ones can be disabled in config.toml)
+    Remove {
+        name: String,
+    },
+    /// Validate a toolchain file (or a config / .devclean.toml) and print it
+    Check {
+        file: PathBuf,
+        /// Also show what its rules would delete in this directory (a dry run)
+        #[arg(long, value_name = "DIR")]
+        on: Option<PathBuf>,
+    },
+}
 
 #[derive(Args)]
 struct CleanArgs {
@@ -118,13 +197,20 @@ fn resolve(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
-    match cli.command.unwrap_or(Cmd::Report { paths: Vec::new() }) {
-        Cmd::Report { paths } => commands::report(&resolve(paths)?),
-        Cmd::Light(a) => commands::clean(&resolve(a.paths)?, Level::Light, a.dry_run),
-        Cmd::Build(a) => commands::clean(&resolve(a.paths)?, Level::Build, a.dry_run),
-        Cmd::All(a) => commands::clean(&resolve(a.paths)?, Level::All, a.dry_run),
-        Cmd::Toolchains => commands::toolchains(),
-        Cmd::Worktrees { paths, dry_run, force } => commands::worktrees(&resolve(paths)?, dry_run, force),
+    let command = cli.command.unwrap_or(Cmd::Report { paths: Vec::new() });
+    if let Cmd::Toolchains { action: Some(action) } = command {
+        return toolchain_command(action);
+    }
+    let registry = Registry::load()?;
+    match command {
+        Cmd::Report { paths } => commands::report(&resolve(paths)?, &registry),
+        Cmd::Light(a) => commands::clean(&resolve(a.paths)?, Level::Light, a.dry_run, &registry),
+        Cmd::Build(a) => commands::clean(&resolve(a.paths)?, Level::Build, a.dry_run, &registry),
+        Cmd::All(a) => commands::clean(&resolve(a.paths)?, Level::All, a.dry_run, &registry),
+        Cmd::Toolchains { .. } => commands::toolchains(&registry),
+        Cmd::Worktrees { paths, dry_run, force } => {
+            commands::worktrees(&resolve(paths)?, dry_run, force, &registry)
+        }
         Cmd::Xcode(a) => {
             if !cfg!(target_os = "macos") {
                 return Err("Xcode data only exists on macOS".into());
@@ -136,6 +222,24 @@ fn run(cli: Cli) -> Result<(), String> {
                 archives: a.archives,
                 older_than_days: a.older_than,
             });
+        }
+    }
+    Ok(())
+}
+
+fn toolchain_command(action: ToolchainCmd) -> Result<(), String> {
+    let config_dir = || toolchains::user_config_dir().ok_or_else(|| "HOME is not set".to_string());
+    match action {
+        ToolchainCmd::List => commands::toolchains(&Registry::load()?),
+        ToolchainCmd::New { name, markers, light, build, deps, force } => {
+            let spec = ToolchainSpec { name, markers, light, build, deps };
+            commands::new_toolchain(&config_dir()?, &spec, force)?
+        }
+        ToolchainCmd::Add { file, force } => commands::add_toolchain(&config_dir()?, &file, force)?,
+        ToolchainCmd::Remove { name } => commands::remove_toolchain(&config_dir()?, &name)?,
+        ToolchainCmd::Check { file, on } => {
+            let on = on.map(|d| resolve(vec![d])).transpose()?;
+            commands::check_toolchains(&file, on.as_ref().map(|d| d[0].as_path()))?
         }
     }
     Ok(())

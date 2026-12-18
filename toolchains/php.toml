@@ -1,0 +1,5 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# PHP with Composer.
+name = "php"
+markers = ["composer.json"]
+deps = ["vendor"]

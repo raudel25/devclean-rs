@@ -1,0 +1,6 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Unity; the project is the folder that holds ProjectSettings/.
+name = "unity"
+markers = ["ProjectSettings/ProjectVersion.txt"]
+light = ["Logs", "Temp"]
+build = ["Library", "obj"]

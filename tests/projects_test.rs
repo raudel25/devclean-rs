@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use devclean_rs::level::Level;
-use devclean_rs::projects::{self, Category};
+use devclean_rs::projects;
+use devclean_rs::toolchains::Registry;
 use devclean_rs::scan;
 
 fn write(path: &Path, text: &str) {
@@ -51,9 +52,9 @@ fn sample_repo(root: &Path) -> PathBuf {
     repo
 }
 
-fn planned(root: &Path, level: Level) -> Vec<(Category, String, bool)> {
-    let scan = scan::scan_dir(root);
-    let mut out: Vec<(Category, String, bool)> = projects::plan(&scan, level)
+fn planned(root: &Path, level: Level) -> Vec<(String, String, bool)> {
+    let scan = scan::scan_dir(root, &Registry::builtin());
+    let mut out: Vec<(String, String, bool)> = projects::plan(&scan, level)
         .into_iter()
         .flat_map(|p| p.items)
         .map(|i| (i.category, i.path.strip_prefix(root).unwrap().display().to_string(), i.safe))
@@ -67,8 +68,8 @@ fn light_keeps_build_output_and_dependencies() {
     let (_tmp, root) = tempdir();
     sample_repo(&root);
     assert_eq!(planned(&root, Level::Light), vec![
-        (Category::Tool("rust"), "app/target/debug/incremental".into(), true),
-        (Category::Tool("node"), "app/web/.next/cache".into(), true),
+        ("rust".into(), "app/target/debug/incremental".into(), true),
+        ("node".into(), "app/web/.next/cache".into(), true),
     ]);
 }
 
@@ -77,9 +78,9 @@ fn build_takes_whole_folders_and_respects_gitignore() {
     let (_tmp, root) = tempdir();
     sample_repo(&root);
     assert_eq!(planned(&root, Level::Build), vec![
-        (Category::Tool("rust"), "app/target".into(), true),
-        (Category::Tool("node"), "app/web/.next".into(), true),
-        (Category::Tool("node"), "app/web/build".into(), false),
+        ("rust".into(), "app/target".into(), true),
+        ("node".into(), "app/web/.next".into(), true),
+        ("node".into(), "app/web/build".into(), false),
     ]);
 }
 
@@ -88,7 +89,7 @@ fn all_adds_dependencies() {
     let (_tmp, root) = tempdir();
     sample_repo(&root);
     let all = planned(&root, Level::All);
-    assert!(all.contains(&(Category::Deps, "app/web/node_modules".into(), true)));
+    assert!(all.contains(&("deps".into(), "app/web/node_modules".into(), true)));
 }
 
 #[test]
@@ -97,7 +98,7 @@ fn tracked_files_make_a_path_unsafe() {
     let repo = sample_repo(&root);
     git(&repo, &["add", "-f", "target/debug/app"]);
     let build = planned(&root, Level::Build);
-    assert!(build.contains(&(Category::Tool("rust"), "app/target".into(), false)));
+    assert!(build.contains(&("rust".into(), "app/target".into(), false)));
 }
 
 #[test]
@@ -105,7 +106,7 @@ fn projects_outside_git_are_never_safe() {
     let (_tmp, root) = tempdir();
     write(&root.join("loose/Cargo.toml"), "[package]\n");
     write(&root.join("loose/target/debug/x"), "x");
-    assert_eq!(planned(&root, Level::Build), vec![(Category::Tool("rust"), "loose/target".into(), false)]);
+    assert_eq!(planned(&root, Level::Build), vec![("rust".into(), "loose/target".into(), false)]);
 }
 
 #[test]
@@ -122,14 +123,18 @@ fn latex_auxiliary_files_and_pycache() {
     write(&repo.join("tools/requirements.txt"), "x");
     write(&repo.join("tools/lib/__pycache__/m.pyc"), "x");
     assert_eq!(planned(&root, Level::Light), vec![
-        (Category::Tool("latex"), "paper/main.aux".into(), true),
-        (Category::Tool("latex"), "paper/main.log".into(), true),
-        (Category::Tool("python"), "paper/tools/lib/__pycache__".into(), true),
+        ("latex".into(), "paper/main.aux".into(), true),
+        ("latex".into(), "paper/main.log".into(), true),
+        ("python".into(), "paper/tools/lib/__pycache__".into(), true),
     ]);
 }
 
 fn devclean(args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_devclean")).args(args).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_devclean"))
+        .args(args)
+        // never the configuration of whoever runs the tests
+        .env("XDG_CONFIG_HOME", "/nonexistent/devclean-test")
+        .output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
 }
@@ -208,8 +213,8 @@ fn repo_ignoring(root: &Path, name: &str, ignore: &str) -> PathBuf {
     repo
 }
 
-fn categories_of(root: &Path, level: Level) -> Vec<(&'static str, String)> {
-    planned(root, level).into_iter().map(|(c, p, _)| (c.name(), p)).collect()
+fn categories_of(root: &Path, level: Level) -> Vec<(String, String)> {
+    planned(root, level).into_iter().map(|(c, p, _)| (c, p)).collect()
 }
 
 #[test]
@@ -223,11 +228,11 @@ fn java_and_kotlin() {
     write(&repo.join("android/app/build.gradle.kts"), "x");
     write(&repo.join("android/app/build/tmp/x"), "x");
     write(&repo.join("android/app/build/outputs/app.apk"), "x");
-    assert_eq!(categories_of(&root, Level::Light), vec![("gradle", "jvm/android/app/build/tmp".into())]);
+    assert_eq!(categories_of(&root, Level::Light), vec![("gradle".into(), "jvm/android/app/build/tmp".into())]);
     assert_eq!(categories_of(&root, Level::Build), vec![
-        ("gradle", "jvm/android/.gradle".into()),
-        ("gradle", "jvm/android/app/build".into()),
-        ("maven", "jvm/api/target".into()),
+        ("gradle".into(), "jvm/android/.gradle".into()),
+        ("gradle".into(), "jvm/android/app/build".into()),
+        ("maven".into(), "jvm/api/target".into()),
     ]);
 }
 
@@ -243,10 +248,10 @@ fn python_variants() {
     write(&repo.join(".env"), "SECRET=1");
     write(&repo.join("notebooks/.ipynb_checkpoints/a.ipynb"), "x");
     assert_eq!(categories_of(&root, Level::All), vec![
-        ("python", "py/.tox".into()),
-        ("deps", "py/env".into()),
-        ("python", "py/notebooks/.ipynb_checkpoints".into()),
-        ("python", "py/pkg.egg-info".into()),
+        ("python".into(), "py/.tox".into()),
+        ("deps".into(), "py/env".into()),
+        ("python".into(), "py/notebooks/.ipynb_checkpoints".into()),
+        ("python".into(), "py/pkg.egg-info".into()),
     ]);
     assert!(repo.join(".env").exists());
 }
@@ -278,19 +283,19 @@ fn csharp_cmake_swift_elixir_and_more() {
     write(&repo.join("rails/tmp/cache/x"), "x");
     write(&repo.join("rails/vendor/bundle/x"), "x");
     assert_eq!(categories_of(&root, Level::All), vec![
-        ("cmake", "mix/cpp/cmake-build-debug".into()),
-        ("dotnet", "mix/cs/TestResults".into()),
-        ("dotnet", "mix/cs/bin".into()),
-        ("elixir", "mix/ex/_build".into()),
+        ("cmake".into(), "mix/cpp/cmake-build-debug".into()),
+        ("dotnet".into(), "mix/cs/TestResults".into()),
+        ("dotnet".into(), "mix/cs/bin".into()),
+        ("elixir".into(), "mix/ex/_build".into()),
         // deps/jason is not scanned as a project of its own
-        ("deps", "mix/ex/deps".into()),
-        ("godot", "mix/game/.godot".into()),
-        ("haskell", "mix/hs/.stack-work".into()),
-        ("ruby", "mix/rails/tmp/cache".into()),
-        ("deps", "mix/rails/vendor/bundle".into()),
-        ("swift", "mix/swift/.build".into()),
-        ("deps", "mix/web/vendor".into()),
-        ("zig", "mix/zig/zig-out".into()),
+        ("deps".into(), "mix/ex/deps".into()),
+        ("godot".into(), "mix/game/.godot".into()),
+        ("haskell".into(), "mix/hs/.stack-work".into()),
+        ("ruby".into(), "mix/rails/tmp/cache".into()),
+        ("deps".into(), "mix/rails/vendor/bundle".into()),
+        ("swift".into(), "mix/swift/.build".into()),
+        ("deps".into(), "mix/web/vendor".into()),
+        ("zig".into(), "mix/zig/zig-out".into()),
     ]);
 }
 
@@ -303,10 +308,10 @@ fn unity_is_found_by_its_project_settings() {
     write(&repo.join("Game/Library/PackageCache/com.unity.x/.next/cache/x"), "x");
     write(&repo.join("Game/Temp/x"), "x");
     write(&repo.join("Game/Library/x"), "x");
-    assert_eq!(categories_of(&root, Level::Light), vec![("unity", "unity/Game/Temp".into())]);
+    assert_eq!(categories_of(&root, Level::Light), vec![("unity".into(), "unity/Game/Temp".into())]);
     assert_eq!(categories_of(&root, Level::Build), vec![
-        ("unity", "unity/Game/Library".into()),
-        ("unity", "unity/Game/Temp".into()),
+        ("unity".into(), "unity/Game/Library".into()),
+        ("unity".into(), "unity/Game/Temp".into()),
     ]);
 }
 

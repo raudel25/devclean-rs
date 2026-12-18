@@ -1,0 +1,6 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# C#, F# and Visual Basic projects.
+name = "dotnet"
+markers = ["*.csproj", "*.fsproj", "*.vbproj"]
+light = ["TestResults"]
+build = ["bin", "obj"]

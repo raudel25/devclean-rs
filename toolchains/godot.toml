@@ -1,0 +1,5 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Godot 4 (.godot) and 3 (.import).
+name = "godot"
+markers = ["project.godot"]
+build = [".godot", ".import"]

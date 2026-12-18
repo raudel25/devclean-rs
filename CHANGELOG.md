@@ -16,8 +16,17 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Scala, CMake (C/C++), Swift, CocoaPods, Elixir, Haskell, Zig, PHP, Ruby,
   Unity, Godot and LaTeX. A path is deleted only if git ignores it and tracks
   nothing inside it; projects outside git are never touched.
-- `devclean toolchains`: the supported toolchains, their marker files and
+- `devclean toolchains`: the toolchains in effect, their marker files and
   what each level deletes.
+- Toolchains are TOML files: your own in `~/.config/devclean/toolchains/`,
+  `disable` and `[[toolchain]]` in `~/.config/devclean/config.toml`, and per
+  repository in `.devclean.toml`. Rules that could match more than
+  regenerable files are refused.
+- `devclean toolchains new NAME --marker M [--light P] [--build P] [--deps P]`,
+  `add FILE`, `remove NAME` and `check FILE [--on DIR]`: create, install,
+  uninstall and try your toolchains without editing files by hand.
+- `toolchain.schema.json`: a JSON Schema of toolchain files, so editors
+  (Even Better TOML in VS Code) complete and check them.
 - `devclean worktrees [paths] [-n] [--force]`: removes the extra git
   worktrees of each repository, skipping those with uncommitted changes
   unless `--force`.

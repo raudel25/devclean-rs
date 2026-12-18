@@ -1,0 +1,30 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Node, Bun and the web frameworks built on them.
+name = "node"
+markers = ["package.json"]
+light = [
+    ".next/cache",
+    ".next/dev",
+    ".turbo/cache",
+    ".parcel-cache",
+    ".angular/cache",
+    ".eslintcache",
+    "node_modules/.cache",
+    "node_modules/.vite",
+]
+build = [
+    ".next",
+    ".nuxt",
+    ".output",
+    ".svelte-kit",
+    ".astro",
+    ".docusaurus",
+    ".turbo",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    "storybook-static",
+    "*.tsbuildinfo",
+]
+deps = ["node_modules", ".yarn/cache", ".pnpm-store"]

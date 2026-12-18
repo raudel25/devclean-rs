@@ -1,0 +1,5 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Swift Package Manager.
+name = "swift"
+markers = ["Package.swift"]
+build = [".build"]

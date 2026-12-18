@@ -6,6 +6,8 @@
 #   4. merges develop into main and pushes both branches.
 # The push to main makes GitHub Actions build the artifacts and publish the release vX.Y.Z.
 #
+# The first release (no origin/main yet) creates main from develop.
+#
 # usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--dry-run]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -29,7 +31,10 @@ done
 [[ -z "$(git status --porcelain)" ]] || die "the working tree has uncommitted changes"
 git fetch -q origin
 [[ "$(git rev-parse develop)" == "$(git rev-parse origin/develop)" ]] || die "develop is not in sync with origin/develop (pull or push first)"
-if git rev-parse -q --verify refs/heads/main >/dev/null && [[ "$(git rev-parse main)" != "$(git rev-parse origin/main)" ]]; then
+# the first release creates main
+first_release=false
+git rev-parse -q --verify refs/remotes/origin/main >/dev/null || first_release=true
+if ! $first_release && git rev-parse -q --verify refs/heads/main >/dev/null && [[ "$(git rev-parse main)" != "$(git rev-parse origin/main)" ]]; then
     die "the local main differs from origin/main"
 fi
 
@@ -70,8 +75,12 @@ git commit -q -am "Release v$new [skip ci]"
 trap - ERR
 
 git push -q origin develop
-git checkout -q -B main origin/main
-git merge -q --no-ff develop -m "Release v$new"
+if $first_release; then
+    git checkout -q -B main develop
+else
+    git checkout -q -B main origin/main
+    git merge -q --no-ff develop -m "Release v$new"
+fi
 git push -q origin main
 git checkout -q develop
 

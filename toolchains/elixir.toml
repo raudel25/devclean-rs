@@ -1,0 +1,7 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Elixir with Mix.
+name = "elixir"
+markers = ["mix.exs"]
+light = [".elixir_ls"]
+build = ["_build"]
+deps = ["deps"]

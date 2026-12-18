@@ -1,0 +1,15 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Flutter and Dart packages.
+name = "flutter"
+markers = ["pubspec.yaml"]
+light = ["build/app/outputs", "build/test_cache"]
+build = ["build", ".dart_tool"]
+deps = [
+    "ios/Pods",
+    "ios/.symlinks",
+    "macos/Pods",
+    "android/.gradle",
+    "android/.cxx",
+    "android/app/build",
+    ".flutter-plugins-dependencies",
+]

@@ -12,26 +12,11 @@ use crate::level::Level;
 use crate::scan::Scan;
 use crate::toolchains::{self, Toolchain};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Category {
-    /// Caches and build output of a toolchain, by its name.
-    Tool(&'static str),
-    /// Dependencies of any toolchain (level `all`).
-    Deps,
-}
-
-impl Category {
-    pub fn name(self) -> &'static str {
-        match self {
-            Category::Tool(name) => name,
-            Category::Deps => "deps",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    pub category: Category,
+    /// The toolchain's name, `deps` for dependencies, and where the rule
+    /// comes from unless it is built in (`Toolchain::category`).
+    pub category: String,
     pub path: PathBuf,
 }
 
@@ -57,10 +42,10 @@ fn expand(dir: &Path, pattern: &str) -> Vec<PathBuf> {
 pub fn candidates(toolchain: &Toolchain, dir: &Path, level: Level) -> Vec<Candidate> {
     let mut out = Vec::new();
     for rule in toolchain.rules.iter().filter(|r| r.level <= level) {
-        let category = if rule.deps { Category::Deps } else { Category::Tool(toolchain.name) };
-        for path in expand(dir, rule.path) {
-            if rule.requires.is_none_or(|f| path.join(f).exists()) {
-                out.push(Candidate { category, path });
+        let category = toolchain.category(rule.deps);
+        for path in expand(dir, &rule.path) {
+            if rule.requires.as_ref().is_none_or(|f| path.join(f).exists()) {
+                out.push(Candidate { category: category.clone(), path });
             }
         }
     }
@@ -69,7 +54,7 @@ pub fn candidates(toolchain: &Toolchain, dir: &Path, level: Level) -> Vec<Candid
 
 #[derive(Clone, Debug)]
 pub struct Item {
-    pub category: Category,
+    pub category: String,
     pub path: PathBuf,
     pub size: u64,
     /// The safety rule holds: git ignores it and tracks nothing inside it.
@@ -103,15 +88,11 @@ impl RepoPlan {
 /// (largest first; projects outside git last). A path inside another
 /// candidate is dropped, and so are empty ones.
 pub fn plan(scan: &Scan, level: Level) -> Vec<RepoPlan> {
-    let mut all: Vec<Candidate> = scan
-        .projects
-        .iter()
-        .filter_map(|(name, dir)| toolchains::find(name).map(|t| candidates(t, dir, level)))
-        .flatten()
-        .collect();
+    let mut all: Vec<Candidate> =
+        scan.projects.iter().flat_map(|(toolchain, dir)| candidates(toolchain, dir, level)).collect();
     // caches found anywhere are all `light`
-    all.extend(scan.caches.iter().filter(|(_, p)| exists(p)).map(|(name, p)| Candidate {
-        category: Category::Tool(name),
+    all.extend(scan.caches.iter().filter(|(_, p)| exists(p)).map(|(toolchain, p)| Candidate {
+        category: toolchain.category(false),
         path: p.clone(),
     }));
     all.sort_by(|a, b| a.path.cmp(&b.path));

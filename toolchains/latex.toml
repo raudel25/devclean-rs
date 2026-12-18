@@ -1,0 +1,24 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Auxiliary files of LaTeX; the PDFs are kept.
+name = "latex"
+markers = ["*.tex"]
+light = [
+    "*.aux",
+    "*.log",
+    "*.bcf",
+    "*.blg",
+    "*.fls",
+    "*.fdb_latexmk",
+    "*.out",
+    "*.run.xml",
+    "*.synctex.gz",
+    "*.toc",
+    "*.lof",
+    "*.lot",
+    "*.nav",
+    "*.snm",
+    "*.xdv",
+    "*.bbl",
+    "*-blx.bib",
+    "_minted*",
+]

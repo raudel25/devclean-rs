@@ -34,63 +34,131 @@ modules). Each level includes the previous one:
 | `build` | build output (`target`, `build`, `.next`, `bin`, `obj`, `.build`, `_build`...) | full rebuilds |
 | `all` | dependencies (`node_modules`, `Pods`, `.venv`, `vendor`, `deps`...) | reinstall dependencies |
 
-Supported toolchains (`devclean toolchains` prints this table):
+Built-in toolchains (`devclean toolchains` prints this table, with yours):
 
 ```
-flutter    pubspec.yaml
-  light    build/app/outputs  build/test_cache
-  build    build  .dart_tool
-  all      ios/Pods  ios/.symlinks  macos/Pods  android/.gradle  android/.cxx  android/app/build  .flutter-plugins-dependencies
-node       package.json
-  light    .next/cache  .next/dev  .turbo/cache  .parcel-cache  .angular/cache  .eslintcache  node_modules/.cache  node_modules/.vite
-  build    .next  .nuxt  .output  .svelte-kit  .astro  .docusaurus  .turbo  dist  build  out  coverage  storybook-static  *.tsbuildinfo
-  all      node_modules  .yarn/cache  .pnpm-store
-rust       Cargo.toml
-  light    target/*/incremental  target/*/*/incremental
-  build    target
+cmake      CMakeLists.txt
+  build    build  cmake-build-*  out
+cocoapods  Podfile
+  all      Pods
 dotnet     *.csproj, *.fsproj, *.vbproj
   light    TestResults
   build    bin  obj
-python     pyproject.toml, requirements.txt, setup.py, setup.cfg, Pipfile, tox.ini
-  light    .pytest_cache  .mypy_cache  .ruff_cache  .pytype  .pyre  .hypothesis  htmlcov  .coverage
-  build    build  dist  .eggs  *.egg-info  .tox  .nox
-  all      .venv  venv  env
-maven      pom.xml
-  build    target
-gradle     build.gradle, build.gradle.kts, settings.gradle, settings.gradle.kts
-  light    build/tmp  build/reports  build/test-results
-  build    build  .gradle  .kotlin  .cxx
-scala      build.sbt
-  build    target  project/target  project/project  .bloop  .metals
-cmake      CMakeLists.txt
-  build    build  cmake-build-*  out
-swift      Package.swift
-  build    .build
-cocoapods  Podfile
-  all      Pods
 elixir     mix.exs
   light    .elixir_ls
   build    _build
   all      deps
+flutter    pubspec.yaml
+  light    build/app/outputs  build/test_cache
+  build    build  .dart_tool
+  all      ios/Pods  ios/.symlinks  macos/Pods  android/.gradle  android/.cxx  android/app/build  .flutter-plugins-dependencies
+godot      project.godot
+  build    .godot  .import
+gradle     build.gradle, build.gradle.kts, settings.gradle, settings.gradle.kts
+  light    build/tmp  build/reports  build/test-results
+  build    build  .gradle  .kotlin  .cxx
 haskell    stack.yaml, cabal.project, *.cabal
   build    .stack-work  dist-newstyle
-zig        build.zig
-  build    zig-cache  .zig-cache  zig-out
+latex      *.tex
+  light    *.aux  *.log  *.bcf  *.blg  *.fls  *.fdb_latexmk  *.out  *.run.xml  *.synctex.gz  *.toc  *.lof  *.lot  *.nav  *.snm  *.xdv  *.bbl  *-blx.bib  _minted*
+maven      pom.xml
+  build    target
+node       package.json
+  light    .next/cache  .next/dev  .turbo/cache  .parcel-cache  .angular/cache  .eslintcache  node_modules/.cache  node_modules/.vite
+  build    .next  .nuxt  .output  .svelte-kit  .astro  .docusaurus  .turbo  dist  build  out  coverage  storybook-static  *.tsbuildinfo
+  all      node_modules  .yarn/cache  .pnpm-store
 php        composer.json
   all      vendor
+python     pyproject.toml, requirements.txt, setup.py, setup.cfg, Pipfile, tox.ini
+  light    .pytest_cache  .mypy_cache  .ruff_cache  .pytype  .pyre  .hypothesis  htmlcov  .coverage
+  build    build  dist  .eggs  *.egg-info  .tox  .nox
+  all      .venv  venv  env (with pyvenv.cfg)
+  anywhere __pycache__  .ipynb_checkpoints (light, anywhere in the tree)
 ruby       Gemfile
   light    tmp/cache
   all      vendor/bundle
+rust       Cargo.toml
+  light    target/*/incremental  target/*/*/incremental
+  build    target
+scala      build.sbt
+  build    target  project/target  project/project  .bloop  .metals
+swift      Package.swift
+  build    .build
 unity      ProjectSettings/ProjectVersion.txt
   light    Logs  Temp
   build    Library  obj
-godot      project.godot
-  build    .godot  .import
-latex      *.tex
-  light    *.aux  *.log  *.bcf  *.blg  *.fls  *.fdb_latexmk  *.out  *.run.xml  *.synctex.gz  *.toc  *.lof  *.lot  *.nav  *.snm  *.xdv  *.bbl  *-blx.bib  _minted*
-
-Anywhere in a tree, at level light: __pycache__ (python), .ipynb_checkpoints (python).
+zig        build.zig
+  build    zig-cache  .zig-cache  zig-out
 ```
+
+## Your own toolchains
+
+Toolchains are TOML files, so a new language needs no Rust. Besides the
+built-in ones, devclean reads:
+
+| File | Scope |
+|---|---|
+| `~/.config/devclean/toolchains/*.toml` | one toolchain per file, for every scan |
+| `~/.config/devclean/config.toml` | `disable = ["latex"]` and `[[toolchain]]` tables |
+| `.devclean.toml` in any directory | `disable` and `[[toolchain]]`, for that tree only (also when scanning below it) |
+
+`$XDG_CONFIG_HOME` replaces `~/.config`. A toolchain with the name of another
+replaces it.
+
+```toml
+# ~/.config/devclean/toolchains/dart-frog.toml
+name = "dart-frog"
+markers = ["dart_frog.yaml"]        # file names, "*.ext", or "sub/file"
+light = [".dart_frog/cache"]        # caches
+build = [".dart_frog", "*.o"]       # build output
+deps = [{ path = "env", requires = "pyvenv.cfg" }]   # dependencies (level all)
+anywhere = ["__pycache__"]          # cache folders found anywhere in the tree
+```
+
+Paths are relative to the project; a segment may hold one `*`. Rules from
+files are refused if they leave the project (`..`, `/`, `~`), end in a bare
+`*`, or could match git files, `.env` files, lock files or the toolchain's
+own markers. And every path still has to pass the git rule.
+
+The `toolchains` command manages yours, so you need not edit files by hand:
+
+```sh
+devclean toolchains new dart-frog --marker dart_frog.yaml --build .dart_frog --light .dart_frog/cache
+devclean toolchains add frog.toml                      # validate a file and install it
+devclean toolchains remove dart-frog
+devclean toolchains check frog.toml --on ~/Projects/api   # validate, then a dry run with only its rules
+devclean toolchains                                    # list what is in effect
+```
+
+`new` and `add` refuse an existing toolchain of yours unless `--force`, and
+say when yours replaces a built-in one; `remove` brings the built-in back. To
+turn off a built-in toolchain, add `disable = ["latex"]` to
+`~/.config/devclean/config.toml`.
+
+Reports name the origin of rules that are not built in: `dart-frog (user)`,
+`gen (project)`. An invalid user file stops devclean; an invalid
+`.devclean.toml` (someone else's repository) is skipped with a warning.
+
+### Editor support
+
+`toolchain.schema.json` is a JSON Schema of toolchain files. With
+[Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml)
+in VS Code, a file whose first line is
+
+```toml
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+```
+
+gets completion, descriptions on hover and errors as you type. Files made
+with `devclean toolchains new` already have it. The schema checks the shape of
+the file; `devclean toolchains check` also checks protected files and markers.
+
+## Contributing a toolchain
+
+Add `toolchains/<name>.toml` (it is embedded in the binary by `build.rs`), a
+test in `tests/projects_test.rs` with a sample project, including something
+the rules must keep, and run `cargo test`, which validates every built-in
+file.
 
 ## Xcode (macOS)
 

@@ -1,0 +1,6 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Ruby with Bundler (and Rails' tmp/cache).
+name = "ruby"
+markers = ["Gemfile"]
+light = ["tmp/cache"]
+deps = ["vendor/bundle"]

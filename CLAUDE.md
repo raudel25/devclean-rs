@@ -2,7 +2,7 @@
 
 `devclean`, a command line tool that reclaims disk space from developer
 projects (Flutter, Node, Rust, .NET, Python, Java/Kotlin, C/C++, Swift and
-more; see `src/toolchains.rs`) and from Xcode, deleting
+more; see `toolchains/*.toml`) and from Xcode, deleting
 only what the toolchains regenerate. It started as a port of a bash script
 (`clean.sh`) and aims to replace tools like DevCleaner for Xcode and kondo.
 It supports macOS and Linux only (`lib.rs` refuses other targets).
@@ -16,6 +16,7 @@ cargo run -- report ~/MyProjects      # what can be reclaimed; never deletes (th
 cargo run -- build -n ~/MyProjects    # dry run of a level: light, build or all
 cargo run -- worktrees -n ~/MyProjects
 cargo run -- toolchains               # the table of toolchains and their paths
+cargo run -- toolchains check f.toml --on dir   # validate a toolchain file, dry run with it
 cargo run -- xcode                    # Xcode report (macOS); `xcode build -n`, `--archives`
 ```
 
@@ -25,12 +26,16 @@ or `xcode <level>` without `-n`, unless the user asks: it deletes.
 ## Layout
 
 ```
+build.rs        embeds toolchains/*.toml in the binary
+toolchain.schema.json   JSON Schema of toolchain files, for editors (#:schema)
+toolchains/     the built-in toolchains, one TOML file each
 src/
   main.rs       CLI (clap): subcommands, path resolution, exit codes
   commands.rs   report, clean, worktrees and xcode: what they print and delete
-  toolchains.rs the table: each toolchain's marker files and its paths per level
+  toolchains.rs toolchain files: parsing, validation (PROTECTED, check_pattern)
+                and the Registry (built in < user config < .devclean.toml)
   scan.rs       parallel walk: markers -> projects, .git -> repos, __pycache__;
-                skips what the projects it found generate
+                skips what the projects it found generate; applies .devclean.toml
   projects.rs   candidates(toolchain, dir, level): expands the table's patterns;
                 plan(): sizes, safety and grouping by repository
   git.rs        the safety rule (check-ignore + ls-files) and worktrees
@@ -39,6 +44,7 @@ src/
   level.rs      Level: light < build < all
 tests/
   projects_test.rs   detection, safety rule and the binary on temp git repos
+  plugins_test.rs    user and project toolchain files, validation, new/add/remove/check
   xcode_test.rs      Xcode rules on a fake ~/Library (runs on Linux too)
 ```
 
@@ -64,22 +70,32 @@ the user's agreement.
 
 ## Adding a toolchain
 
-Toolchains are data, in `TOOLCHAINS` (`src/toolchains.rs`):
+Toolchains are data: `toolchains/<name>.toml`, embedded by `build.rs` (the
+format is in `README.md` and `devclean toolchains --help`).
 
-1. Its markers (a file name, `*.ext`, or a path below the project such as
-   `ProjectSettings/ProjectVersion.txt`) and its rules: `light(..)`,
-   `build(..)` or `deps(..)` with a path relative to the project (one `*` per
-   segment at most). A path at a lower level inside one of a higher level is
-   dropped automatically.
-2. The scan skips the single-segment paths of the projects it finds, so they
-   need nothing else. A directory that holds other people's projects in any
-   toolchain goes in `PRUNE_NAMES` (`scan.rs`).
+1. The file: `name` (the file is named after it), `markers` (a file name,
+   `*.ext`, or a path below the project such as
+   `ProjectSettings/ProjectVersion.txt`), and `light`, `build`, `deps` with
+   paths relative to the project (one `*` per segment). A path at a lower
+   level inside one of a higher level is dropped automatically, and the scan
+   skips the single-segment paths of the projects it finds.
+2. A directory that holds other people's projects in any toolchain goes in
+   `PRUNE_NAMES` (`scan.rs`).
 3. A test in `tests/projects_test.rs` with a project of that toolchain,
    including something it must keep.
 4. The table in `README.md` (the output of `devclean toolchains`).
 
-Never add a rule for a name that can hold user data or secrets (`.env` is a
-file of secrets; a virtualenv called `env` needs `requires: pyvenv.cfg`).
+Every toolchain file starts with `#:schema <SCHEMA_URL>`. A new field in
+`Spec` (`toolchains.rs`) goes in `toolchain.schema.json` too;
+`the_schema_matches_the_files` checks that they agree.
+
+Rules from files are untrusted, built-in ones included: `Toolchain::validate`
+refuses paths that leave the project, end in a bare `*`, or match `PROTECTED`
+names (git files, `.env` files, lock files) or the toolchain's markers. Never
+weaken it to make a rule pass; never add a rule for a name that can hold user
+data or secrets (a virtualenv called `env` needs `requires = "pyvenv.cfg"`).
+User files that fail are an error; `.devclean.toml` files that fail (they
+come with other people's repositories) are skipped with a warning.
 
 Data outside projects (global caches such as `~/.cargo/registry`, Gradle,
 pub-cache, simulator runtimes) goes in its own module like `xcode.rs`, with

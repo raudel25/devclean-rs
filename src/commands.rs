@@ -11,7 +11,7 @@ use crate::git;
 use crate::level::Level;
 use crate::projects::{self, RepoPlan};
 use crate::scan;
-use crate::toolchains::{self, TOOLCHAINS};
+use crate::toolchains::{self, Registry, Source, ToolchainSpec};
 use crate::xcode;
 
 /// The base that paths are shown relative to: the root when there is one.
@@ -47,12 +47,13 @@ fn main_repos(roots: &[PathBuf], scan: &scan::Scan) -> Vec<PathBuf> {
     repos.into_par_iter().filter(|r| !git::is_linked_worktree(r)).collect()
 }
 
-pub fn report(roots: &[PathBuf]) {
+pub fn report(roots: &[PathBuf], registry: &Registry) {
     let base = base(roots);
     println!("Scanning {} — reclaimable at level 'all', by category:", roots_label(roots));
     println!();
 
-    let scan = scan::scan_all(roots);
+    let scan = scan::scan_all(roots, registry);
+    warn(&scan);
     let plans = projects::plan(&scan, Level::All);
     let worktrees: BTreeMap<PathBuf, usize> = main_repos(roots, &scan)
         .into_par_iter()
@@ -104,14 +105,14 @@ pub fn report(roots: &[PathBuf]) {
 fn print_categories(plan: &RepoPlan, only_safe: bool) {
     let mut sizes: BTreeMap<&str, u64> = BTreeMap::new();
     for item in plan.items.iter().filter(|i| i.safe || !only_safe) {
-        *sizes.entry(item.category.name()).or_default() += item.size;
+        *sizes.entry(item.category.as_str()).or_default() += item.size;
     }
     for (category, size) in sizes {
         println!("  {category:<24} {:>8}", human(size));
     }
 }
 
-pub fn clean(roots: &[PathBuf], level: Level, dry: bool) {
+pub fn clean(roots: &[PathBuf], level: Level, dry: bool, registry: &Registry) {
     let base = base(roots);
     if dry {
         println!("DRY RUN — nothing will be deleted.");
@@ -119,7 +120,8 @@ pub fn clean(roots: &[PathBuf], level: Level, dry: bool) {
     println!("Cleaning {} at level '{}'.", roots_label(roots), level.name());
     println!();
 
-    let scan = scan::scan_all(roots);
+    let scan = scan::scan_all(roots, registry);
+    warn(&scan);
     let plans = projects::plan(&scan, level);
     let mut freed = 0;
     for plan in &plans {
@@ -164,7 +166,7 @@ pub fn clean(roots: &[PathBuf], level: Level, dry: bool) {
     }
 }
 
-pub fn worktrees(roots: &[PathBuf], dry: bool, force: bool) {
+pub fn worktrees(roots: &[PathBuf], dry: bool, force: bool, registry: &Registry) {
     let base = base(roots);
     if dry {
         println!("DRY RUN — nothing will be deleted.");
@@ -172,7 +174,8 @@ pub fn worktrees(roots: &[PathBuf], dry: bool, force: bool) {
     println!("Removing extra git worktrees under {}.", roots_label(roots));
     println!();
 
-    let scan = scan::scan_all(roots);
+    let scan = scan::scan_all(roots, registry);
+    warn(&scan);
     let mut freed = 0;
     let mut found = false;
     for repo in main_repos(roots, &scan) {
@@ -311,18 +314,109 @@ fn xcode_report(library: &Path, items: &[xcode::XItem], older_than_days: u64) {
     println!("Add -n for a dry run.");
 }
 
+/// `.devclean.toml` files that were skipped, on stderr.
+fn warn(scan: &scan::Scan) {
+    for w in &scan.warnings {
+        eprintln!("devclean: ignoring {w}");
+    }
+}
+
 /// The table of `toolchains`: markers, then the paths of each level.
-pub fn toolchains() {
-    for t in TOOLCHAINS {
-        println!("{:<10} {}", t.name, t.markers.join(", "));
+pub fn toolchains(registry: &Registry) {
+    for t in &registry.toolchains {
+        let origin = match &t.source {
+            Source::Builtin => String::new(),
+            Source::User(p) | Source::Project(p) => format!("  ({})", display(p, None)),
+        };
+        println!("{:<10} {}{origin}", t.name, t.markers.join(", "));
         for level in [Level::Light, Level::Build, Level::All] {
-            let paths: Vec<&str> = t.rules.iter().filter(|r| r.level == level).map(|r| r.path).collect();
+            let paths: Vec<String> = t
+                .rules
+                .iter()
+                .filter(|r| r.level == level)
+                .map(|r| match &r.requires {
+                    Some(req) => format!("{} (with {req})", r.path),
+                    None => r.path.clone(),
+                })
+                .collect();
             if !paths.is_empty() {
                 println!("  {:<8} {}", level.name(), paths.join("  "));
             }
         }
+        if !t.anywhere.is_empty() {
+            println!("  {:<8} {} (light, anywhere in the tree)", "anywhere", t.anywhere.join("  "));
+        }
     }
-    let anywhere: Vec<String> = toolchains::ANYWHERE.iter().map(|(n, t)| format!("{n} ({t})")).collect();
+}
+
+/// `toolchains check`: validates a toolchain or configuration file and
+/// prints it; with `on`, shows what it would delete there (a dry run at
+/// level `all` with only that file's toolchains).
+pub fn check_toolchains(file: &Path, on: Option<&Path>) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let config = toolchains::parse_any(&text, Source::User(file.to_path_buf()))?;
+    if !config.disable.is_empty() {
+        println!("disables: {}", config.disable.join(", "));
+    }
+    let mut registry = Registry::default();
+    registry.apply(config);
+    println!("{} is valid: {} toolchain(s).", display(file, None), registry.toolchains.len());
     println!();
-    println!("Anywhere in a tree, at level light: {}.", anywhere.join(", "));
+    toolchains(&registry);
+    if let Some(dir) = on {
+        println!();
+        clean(&[dir.to_path_buf()], Level::All, true, &registry);
+    }
+    Ok(())
+}
+
+/// Writes a validated toolchain file into the user's configuration.
+fn install(config_dir: &Path, name: &str, text: &str, force: bool) -> Result<(), String> {
+    let dest = toolchains::user_toolchain_file(config_dir, name);
+    if dest.exists() && !force {
+        return Err(format!("You already have a toolchain {name} at {}; use --force to replace it", display(&dest, None)));
+    }
+    let dir = dest.parent().expect("a file in a directory");
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::write(&dest, text).map_err(|e| format!("{}: {e}", dest.display()))?;
+    println!("Saved {name} to {}.", display(&dest, None));
+    if Registry::builtin().find(name).is_some() {
+        println!("It replaces the built-in toolchain {name}.");
+    }
+    Ok(())
+}
+
+/// `toolchains new`: a toolchain from the command line.
+pub fn new_toolchain(config_dir: &Path, spec: &ToolchainSpec, force: bool) -> Result<(), String> {
+    let text = spec.to_toml()?;
+    install(config_dir, &spec.name, &text, force)?;
+    println!("Edit it to add more paths, or try it: devclean build -n <dir>");
+    Ok(())
+}
+
+/// `toolchains add`: validates a file with one toolchain and installs it,
+/// as it is (comments included), named after the toolchain.
+pub fn add_toolchain(config_dir: &Path, file: &Path, force: bool) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let toolchain = toolchains::parse_toolchain(&text, Source::User(file.to_path_buf()))?;
+    install(config_dir, &toolchain.name, &text, force)
+}
+
+/// `toolchains remove`: deletes one of the user's toolchain files.
+pub fn remove_toolchain(config_dir: &Path, name: &str) -> Result<(), String> {
+    let file = toolchains::user_toolchain_file(config_dir, name);
+    if !file.is_file() {
+        let hint = if Registry::builtin().find(name).is_some() {
+            format!("; to turn off the built-in one, add disable = [\"{name}\"] to {}", display(&config_dir.join("config.toml"), None))
+        } else {
+            String::new()
+        };
+        return Err(format!("You have no toolchain {name} in {}{hint}", display(&config_dir.join("toolchains"), None)));
+    }
+    std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    println!("Removed {name} ({}).", display(&file, None));
+    if Registry::builtin().find(name).is_some() {
+        println!("The built-in toolchain {name} is in effect again.");
+    }
+    Ok(())
 }

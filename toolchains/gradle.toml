@@ -1,0 +1,11 @@
+#:schema https://raw.githubusercontent.com/raudel25/devclean-rs/main/toolchain.schema.json
+# Java, Kotlin and Android with Gradle; every module has its own build/.
+name = "gradle"
+markers = [
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+]
+light = ["build/tmp", "build/reports", "build/test-results"]
+build = ["build", ".gradle", ".kotlin", ".cxx"]
