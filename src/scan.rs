@@ -1,0 +1,129 @@
+//! Walks directories looking for projects (by their marker files) and git
+//! repositories. It does not descend into what a project generates (its
+//! rules in `toolchains`), hidden directories, virtualenvs, bundles or system
+//! directories, and stays on the file system of the root.
+
+use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use rayon::prelude::*;
+
+use crate::fsutil;
+use crate::toolchains::{self, Toolchain, TOOLCHAINS};
+
+/// Never descended into, whatever project they are in: they hold other
+/// people's projects.
+const PRUNE_NAMES: &[&str] = &["node_modules", "Pods", "vendor"];
+
+/// Bundles that look like directories but are not projects.
+const PRUNE_SUFFIXES: &[&str] = &[".app", ".xcarchive", ".framework", ".bundle", ".photoslibrary"];
+
+/// Absolute directories skipped when scanning from `/` or from home.
+const SYSTEM_DIRS: &[&str] = &[
+    "/System", "/Library", "/Applications", "/private", "/usr", "/bin", "/sbin", "/opt", "/nix",
+    "/proc", "/sys", "/dev", "/var", "/etc", "/boot", "/run", "/snap", "/Volumes", "/cores",
+];
+
+/// Relative to home.
+const HOME_SYSTEM_DIRS: &[&str] = &["Library", "snap", "go/pkg"];
+
+#[derive(Debug, Default)]
+pub struct Scan {
+    /// Project directories, with the name of their toolchain.
+    pub projects: BTreeSet<(&'static str, PathBuf)>,
+    /// Directories with a `.git` (a repository, submodule or worktree).
+    pub repos: BTreeSet<PathBuf>,
+    /// Caches that can be anywhere (`__pycache__`), with their toolchain.
+    pub caches: BTreeSet<(&'static str, PathBuf)>,
+}
+
+impl Scan {
+    pub fn merge(mut self, other: Scan) -> Scan {
+        self.projects.extend(other.projects);
+        self.repos.extend(other.repos);
+        self.caches.extend(other.caches);
+        self
+    }
+}
+
+pub fn scan_all(roots: &[PathBuf]) -> Scan {
+    roots.iter().map(|r| scan_dir(r)).fold(Scan::default(), Scan::merge)
+}
+
+/// Scans one directory tree.
+pub fn scan_dir(root: &Path) -> Scan {
+    let mut system: Vec<PathBuf> = SYSTEM_DIRS.iter().map(PathBuf::from).collect();
+    if let Some(home) = fsutil::home() {
+        system.extend(HOME_SYSTEM_DIRS.iter().map(|d| home.join(d)));
+    }
+    let Ok(meta) = root.metadata() else { return Scan::default() };
+    let walker = Walker { device: meta.dev(), system };
+    walker.visit(root)
+}
+
+struct Walker {
+    device: u64,
+    system: Vec<PathBuf>,
+}
+
+impl Walker {
+    fn visit(&self, dir: &Path) -> Scan {
+        let mut scan = Scan::default();
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else { return scan };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                dirs.push(name);
+            } else if kind.is_file() {
+                files.push(name);
+            }
+        }
+
+        if files.iter().chain(&dirs).any(|n| n == ".git") {
+            scan.repos.insert(dir.to_path_buf());
+        }
+        let found: Vec<&Toolchain> = TOOLCHAINS.iter().filter(|t| is_project(t, dir, &files)).collect();
+        for t in &found {
+            scan.projects.insert((t.name, dir.to_path_buf()));
+        }
+
+        let children: Vec<PathBuf> = dirs
+            .iter()
+            .filter_map(|name| {
+                let path = dir.join(name);
+                if let Some((_, tool)) = toolchains::ANYWHERE.iter().find(|(n, _)| n == name) {
+                    scan.caches.insert((tool, path));
+                    return None;
+                }
+                self.descend(name, &path, &found).then_some(path)
+            })
+            .collect();
+
+        children.par_iter().map(|c| self.visit(c)).reduce(Scan::default, Scan::merge).merge(scan)
+    }
+
+    fn descend(&self, name: &str, path: &Path, projects: &[&Toolchain]) -> bool {
+        !(name.starts_with('.')
+            || PRUNE_NAMES.contains(&name)
+            || PRUNE_SUFFIXES.iter().any(|s| name.ends_with(s))
+            || projects.iter().any(|t| t.generates(name))
+            || path.join("pyvenv.cfg").exists()
+            || self.system.iter().any(|d| d == path)
+            || path.symlink_metadata().is_ok_and(|m| m.dev() != self.device))
+    }
+}
+
+/// True when `dir` holds one of the markers of the toolchain.
+fn is_project(toolchain: &Toolchain, dir: &Path, files: &[String]) -> bool {
+    toolchain.markers.iter().any(|m| {
+        if m.contains('/') {
+            dir.join(m).is_file()
+        } else {
+            files.iter().any(|f| toolchains::glob(m, f))
+        }
+    })
+}

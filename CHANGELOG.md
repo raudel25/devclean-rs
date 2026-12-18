@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based
+on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- `devclean report [paths]`: what can be reclaimed, by repository and
+  category, at level `all`; never deletes. It is the default command.
+- `devclean light|build|all [paths] [-n]`: deletes what projects regenerate,
+  found anywhere under the paths by their marker files: Flutter, Node (Next,
+  Nuxt, SvelteKit, Astro, Angular, Vite...), Rust, .NET (C#, F#, VB), Python
+  (pip, Poetry, Pipenv, tox, Jupyter), Maven, Gradle (Java, Kotlin, Android),
+  Scala, CMake (C/C++), Swift, CocoaPods, Elixir, Haskell, Zig, PHP, Ruby,
+  Unity, Godot and LaTeX. A path is deleted only if git ignores it and tracks
+  nothing inside it; projects outside git are never touched.
+- `devclean toolchains`: the supported toolchains, their marker files and
+  what each level deletes.
+- `devclean worktrees [paths] [-n] [--force]`: removes the extra git
+  worktrees of each repository, skipping those with uncommitted changes
+  unless `--force`.
+- `devclean xcode [light|build|all] [-n] [--archives] [--older-than DAYS]`
+  (macOS): orphaned and regular DerivedData, simulator caches and logs,
+  SwiftUI previews, device logs, documentation cache, device support of older
+  OS versions, unavailable simulators and, only when asked, old archives
+  (the newest of each app is always kept).
