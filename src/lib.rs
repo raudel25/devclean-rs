@@ -8,6 +8,7 @@
 #[cfg(not(unix))]
 compile_error!("devclean supports macOS and Linux only");
 
+pub mod clean;
 pub mod commands;
 pub mod fsutil;
 pub mod git;

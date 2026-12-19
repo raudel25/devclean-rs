@@ -5,6 +5,19 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `--json` on `report`, `light|build|all`, `worktrees`, `xcode` and
+  `toolchains`: the result as JSON, with the status of each path (`freed`,
+  `would_free`, `kept`, `skipped`, `stale`, `failed`) and why it was not
+  deleted.
+
+### Changed
+
+- Deleting goes through one module (`clean`), which checks the safety rule
+  again right before deleting each path, so a plan that went stale (a path
+  that stopped being ignored after the scan) cannot delete it.
+
 ## [0.1.0] - 2026-12-17
 
 ### Added

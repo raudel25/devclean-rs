@@ -69,6 +69,18 @@ pub fn display(path: &Path, base: Option<&Path>) -> String {
     path.display().to_string()
 }
 
+/// Serializes a path as a string, lossily when it is not UTF-8 (JSON output).
+pub fn ser_path<S: serde::Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&path.to_string_lossy())
+}
+
+pub fn ser_opt_path<S: serde::Serializer>(path: &Option<PathBuf>, s: S) -> Result<S::Ok, S::Error> {
+    match path {
+        Some(p) => ser_path(p, s),
+        None => s.serialize_none(),
+    }
+}
+
 /// Entries of a directory (sorted), empty when it cannot be read.
 pub fn children(dir: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = match std::fs::read_dir(dir) {

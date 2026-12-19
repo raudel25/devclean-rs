@@ -42,6 +42,9 @@ enum Cmd {
     Report {
         /// Directories to scan (default: the current one)
         paths: Vec<PathBuf>,
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
     },
     /// Caches only; keeps incremental build state, so the next build stays fast
     Light(CleanArgs),
@@ -59,10 +62,16 @@ enum Cmd {
         /// Also remove worktrees with uncommitted changes
         #[arg(short, long)]
         force: bool,
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
     },
     /// List the toolchains (built in and yours): their marker files and what each level deletes
     #[command(long_about = TOOLCHAINS_ABOUT)]
     Toolchains {
+        /// Print JSON instead of text
+        #[arg(long)]
+        json: bool,
         #[command(subcommand)]
         action: Option<ToolchainCmd>,
     },
@@ -165,6 +174,9 @@ struct CleanArgs {
     /// Show what would be deleted, delete nothing
     #[arg(short = 'n', long)]
     dry_run: bool,
+    /// Print JSON instead of text
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -181,6 +193,9 @@ struct XcodeArgs {
     /// Age in days from which archives can be deleted
     #[arg(long, value_name = "DAYS", default_value_t = 365)]
     older_than: u64,
+    /// Print JSON instead of text
+    #[arg(long)]
+    json: bool,
 }
 
 /// Absolute paths of existing directories; the current one by default.
@@ -197,19 +212,19 @@ fn resolve(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
-    let command = cli.command.unwrap_or(Cmd::Report { paths: Vec::new() });
-    if let Cmd::Toolchains { action: Some(action) } = command {
-        return toolchain_command(action);
+    let command = cli.command.unwrap_or(Cmd::Report { paths: Vec::new(), json: false });
+    if let Cmd::Toolchains { action: Some(action), json } = command {
+        return toolchain_command(action, json);
     }
     let registry = Registry::load()?;
     match command {
-        Cmd::Report { paths } => commands::report(&resolve(paths)?, &registry),
-        Cmd::Light(a) => commands::clean(&resolve(a.paths)?, Level::Light, a.dry_run, &registry),
-        Cmd::Build(a) => commands::clean(&resolve(a.paths)?, Level::Build, a.dry_run, &registry),
-        Cmd::All(a) => commands::clean(&resolve(a.paths)?, Level::All, a.dry_run, &registry),
-        Cmd::Toolchains { .. } => commands::toolchains(&registry),
-        Cmd::Worktrees { paths, dry_run, force } => {
-            commands::worktrees(&resolve(paths)?, dry_run, force, &registry)
+        Cmd::Report { paths, json } => commands::report(&resolve(paths)?, &registry, json),
+        Cmd::Light(a) => commands::clean(&resolve(a.paths)?, Level::Light, a.dry_run, &registry, a.json),
+        Cmd::Build(a) => commands::clean(&resolve(a.paths)?, Level::Build, a.dry_run, &registry, a.json),
+        Cmd::All(a) => commands::clean(&resolve(a.paths)?, Level::All, a.dry_run, &registry, a.json),
+        Cmd::Toolchains { json, .. } => commands::toolchains(&registry, json),
+        Cmd::Worktrees { paths, dry_run, force, json } => {
+            commands::worktrees(&resolve(paths)?, dry_run, force, &registry, json)
         }
         Cmd::Xcode(a) => {
             if !cfg!(target_os = "macos") {
@@ -221,16 +236,17 @@ fn run(cli: Cli) -> Result<(), String> {
                 dry: a.dry_run,
                 archives: a.archives,
                 older_than_days: a.older_than,
+                json: a.json,
             });
         }
     }
     Ok(())
 }
 
-fn toolchain_command(action: ToolchainCmd) -> Result<(), String> {
+fn toolchain_command(action: ToolchainCmd, json: bool) -> Result<(), String> {
     let config_dir = || toolchains::user_config_dir().ok_or_else(|| "HOME is not set".to_string());
     match action {
-        ToolchainCmd::List => commands::toolchains(&Registry::load()?),
+        ToolchainCmd::List => commands::toolchains(&Registry::load()?, json),
         ToolchainCmd::New { name, markers, light, build, deps, force } => {
             let spec = ToolchainSpec { name, markers, light, build, deps };
             commands::new_toolchain(&config_dir()?, &spec, force)?

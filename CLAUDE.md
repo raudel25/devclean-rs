@@ -31,7 +31,9 @@ toolchain.schema.json   JSON Schema of toolchain files, for editors (#:schema)
 toolchains/     the built-in toolchains, one TOML file each
 src/
   main.rs       CLI (clap): subcommands, path resolution, exit codes
-  commands.rs   report, clean, worktrees and xcode: what they print and delete
+  commands.rs   report, clean, worktrees and xcode: what they print (text or --json)
+  clean.rs      the only module that deletes: checks the safety rules again
+                right before deleting; returns an Outcome (status, reason)
   toolchains.rs toolchain files: parsing, validation (PROTECTED, check_pattern)
                 and the Registry (built in < user config < .devclean.toml)
   scan.rs       parallel walk: markers -> projects, .git -> repos, __pycache__;
@@ -39,6 +41,7 @@ src/
   projects.rs   candidates(toolchain, dir, level): expands the table's patterns;
                 plan(): sizes, safety and grouping by repository
   git.rs        the safety rule (check-ignore + ls-files) and worktrees
+                (Scan::main_repos in scan.rs: where to look for them)
   xcode.rs      Xcode data and its rules; simulators through xcrun simctl
   fsutil.rs     disk usage (allocated blocks, hard links once), human sizes, paths
   level.rs      Level: light < build < all
@@ -132,5 +135,9 @@ its own rule, never through the git rule.
   functions take the `Library` directory as an argument.
 - Keep it working on Linux: macOS-only code is behind `cfg!(target_os =
   "macos")` at the command level, and its rules stay testable on Linux.
+- Nothing outside `clean.rs` deletes; a front end (the CLI, a future TUI or
+  GUI) plans with `projects`, `git` and `xcode`, then deletes through `clean`.
+  Library types that a front end shows derive `Serialize`; paths serialize
+  with `fsutil::ser_path`.
 - Commit messages are short and lowercase, describing the change.
 - Record user-visible changes in `CHANGELOG.md`.

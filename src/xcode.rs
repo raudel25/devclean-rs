@@ -9,18 +9,22 @@ use std::time::{Duration, SystemTime};
 
 use rayon::prelude::*;
 
-use crate::fsutil::{self, exists, subdirs};
+use serde::Serialize;
+
+use crate::fsutil::{self, exists, ser_path, subdirs};
 use crate::level::Level;
 
 pub const PLATFORMS: &[&str] = &["iOS", "watchOS", "tvOS", "visionOS", "macOS"];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct XItem {
     pub category: &'static str,
+    #[serde(serialize_with = "ser_path")]
     pub path: PathBuf,
     /// The lowest level that deletes it; None for archives (`--archives`).
     pub level: Option<Level>,
     /// Simulators are deleted with `xcrun simctl delete <udid>`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub udid: Option<String>,
     pub size: u64,
 }

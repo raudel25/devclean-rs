@@ -13,6 +13,13 @@ devclean xcode                # Xcode report (macOS)
 devclean xcode build -n       # dry run of the Xcode cleanup
 ```
 
+Every command except `toolchains new|add|remove|check` takes `--json` to
+print its result as JSON instead of text (for scripts and other front ends):
+`report` gives each repository with its items (`category`, `path`, `size`,
+`safe`); the levels, `worktrees` and `xcode <level>` give each path with its
+`status` (`freed`, `would_free`, `kept`, `skipped`, `stale` or `failed`) and
+a `reason` when it was not deleted.
+
 ## Safety
 
 - A project path is deleted only if **git ignores it and tracks nothing
