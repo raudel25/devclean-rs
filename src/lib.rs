@@ -16,4 +16,6 @@ pub mod level;
 pub mod projects;
 pub mod scan;
 pub mod toolchains;
+#[cfg(feature = "tui")]
+pub mod tui;
 pub mod xcode;

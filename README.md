@@ -11,7 +11,17 @@ devclean build ~/Projects     # delete it
 devclean worktrees ~/Projects # remove extra git worktrees (branches are kept)
 devclean xcode                # Xcode report (macOS)
 devclean xcode build -n       # dry run of the Xcode cleanup
+devclean -i ~/Projects        # choose what to delete, interactively
 ```
+
+`devclean -i [paths]` opens an interactive interface in the terminal: the
+repositories with what each one can reclaim, folded; select or deselect
+paths one by one or by repository (`space`, `a` all, `n` none, `←→` fold),
+change the level with `1` `2` `3` (it starts at `--level`, `build` by
+default), and delete the selection with `d` after confirming. Only paths
+that pass the safety rule can be selected, and it is checked again right
+before deleting. `-n` makes it a dry run. It is the `tui` feature, on by
+default (`cargo build --no-default-features` leaves it out).
 
 Every command except `toolchains new|add|remove|check` takes `--json` to
 print its result as JSON instead of text (for scripts and other front ends):

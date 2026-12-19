@@ -321,6 +321,32 @@ fn json_output_of_worktrees_and_toolchains() {
     assert!(rust["rules"].as_array().unwrap().iter().any(|r| r["path"] == "target" && r["level"] == "build"));
 }
 
+#[test]
+fn interactive_needs_a_terminal_and_its_flags_need_it() {
+    let (_tmp, root) = tempdir();
+    let repo = sample_repo(&root);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_devclean"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", "/nonexistent/devclean-test")
+            .output()
+            .unwrap()
+    };
+    let out = run(&["-i", root.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    if cfg!(feature = "tui") {
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "devclean: The interactive interface needs a terminal; use report or a level instead"
+        );
+    }
+    assert!(repo.join("target").exists());
+    // paths and -n at the top only go with -i
+    assert!(!run(&[root.to_str().unwrap()]).status.success());
+    assert!(!run(&["-n"]).status.success());
+    assert!(run(&["report", root.to_str().unwrap()]).status.success());
+}
+
 /// A git repository at `root/name` that ignores the given patterns.
 fn repo_ignoring(root: &Path, name: &str, ignore: &str) -> PathBuf {
     let repo = root.join(name);

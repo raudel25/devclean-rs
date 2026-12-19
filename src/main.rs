@@ -27,11 +27,24 @@ Levels (each includes the previous one):
 
 'devclean toolchains' lists every toolchain with its markers and what each
 level deletes; you can add your own (see 'devclean toolchains --help').
+'devclean -i' lets you choose what to delete in an interactive interface.
 Lock files are never removed.";
 
 #[derive(Parser)]
-#[command(name = "devclean", version, about = ABOUT, long_about = LONG_ABOUT)]
+#[command(name = "devclean", version, about = ABOUT, long_about = LONG_ABOUT, args_conflicts_with_subcommands = true)]
 struct Cli {
+    /// Choose what to delete in an interactive interface
+    #[arg(short, long)]
+    interactive: bool,
+    /// With -i: the level to start at (1, 2 and 3 change it)
+    #[arg(long, value_enum, requires = "interactive", default_value = "build")]
+    level: Level,
+    /// With -i: delete nothing, only show what would be freed
+    #[arg(short = 'n', long, requires = "interactive")]
+    dry_run: bool,
+    /// With -i: directories to scan (default: the current one)
+    #[arg(requires = "interactive")]
+    paths: Vec<PathBuf>,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -212,6 +225,9 @@ fn resolve(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, String> {
 }
 
 fn run(cli: Cli) -> Result<(), String> {
+    if cli.interactive {
+        return interactive(resolve(cli.paths)?, cli.level, cli.dry_run);
+    }
     let command = cli.command.unwrap_or(Cmd::Report { paths: Vec::new(), json: false });
     if let Cmd::Toolchains { action: Some(action), json } = command {
         return toolchain_command(action, json);
@@ -241,6 +257,24 @@ fn run(cli: Cli) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "tui")]
+fn interactive(roots: Vec<PathBuf>, level: Level, dry: bool) -> Result<(), String> {
+    let summary = devclean_rs::tui::run(roots, Registry::load()?, level, dry)?;
+    for w in &summary.warnings {
+        eprintln!("devclean: ignoring {w}");
+    }
+    if summary.freed > 0 {
+        let verb = if summary.dry { "Would free" } else { "Freed" };
+        println!("{verb} {}.", fsutil::human(summary.freed));
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "tui"))]
+fn interactive(_: Vec<PathBuf>, _: Level, _: bool) -> Result<(), String> {
+    Err("This devclean was built without the interactive interface (the tui feature)".into())
 }
 
 fn toolchain_command(action: ToolchainCmd, json: bool) -> Result<(), String> {

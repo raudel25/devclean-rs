@@ -7,6 +7,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `devclean -i [paths]`: an interactive interface in the terminal to choose
+  what to delete, path by path or by repository, changing the level with
+  `1` `2` `3`; `-n` for a dry run, `--level` to start at another level.
+
 - `--json` on `report`, `light|build|all`, `worktrees`, `xcode` and
   `toolchains`: the result as JSON, with the status of each path (`freed`,
   `would_free`, `kept`, `skipped`, `stale`, `failed`) and why it was not
