@@ -45,7 +45,7 @@ src/
   git.rs        the safety rule (check-ignore + ls-files) and worktrees
                 (Scan::main_repos in scan.rs: where to look for them)
   xcode.rs      Xcode data and its rules; simulators through xcrun simctl
-  tui/          `devclean -i` (feature `tui`, ratatui 0.29: 0.30 needs Rust 1.88)
+  tui/          `devclean -i` (feature `tui`, ratatui 0.30)
     app.rs      the state and what each key does, testable without a terminal
     ui.rs       drawing (tests render it with TestBackend)
     mod.rs      the event loop; scan, plan and delete in background threads

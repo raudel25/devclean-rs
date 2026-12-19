@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
+use walkdir::os::unix::MetadataExt;
 
 /// Bytes a path takes on disk (allocated blocks, like `du`). Symlinks are not
 /// followed and hard links are counted once.
@@ -58,10 +58,10 @@ pub fn home() -> Option<PathBuf> {
 /// The path relative to `base` when it is inside it, else with `~` for the
 /// home directory.
 pub fn display(path: &Path, base: Option<&Path>) -> String {
-    if let Some(rel) = base.and_then(|b| path.strip_prefix(b).ok()) {
-        if !rel.as_os_str().is_empty() {
-            return rel.display().to_string();
-        }
+    if let Some(rel) = base.and_then(|b| path.strip_prefix(b).ok())
+        && !rel.as_os_str().is_empty()
+    {
+        return rel.display().to_string();
     }
     if let Some(rel) = home().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
         return if rel.as_os_str().is_empty() { "~".into() } else { format!("~/{}", rel.display()) };

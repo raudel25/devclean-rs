@@ -68,24 +68,23 @@ pub fn run(roots: Vec<PathBuf>, registry: Registry, level: Level, dry: bool) -> 
     loop {
         terminal.draw(|f| ui::draw(f, &app, tick)).map_err(|e| e.to_string())?;
         tick += 1;
-        if event::poll(Duration::from_millis(100)).map_err(|e| e.to_string())? {
-            if let Event::Key(key) = event::read().map_err(|e| e.to_string())? {
-                if key.kind == KeyEventKind::Press {
-                    match app.on_key(key) {
-                        Action::None => {}
-                        Action::Quit => break,
-                        Action::Replan => {
-                            if let Some(scan) = &scan {
-                                replan(scan.clone(), app.level, tx.clone());
-                            }
-                        }
-                        Action::Delete => {
-                            cancel.store(false, Ordering::Relaxed);
-                            delete(&app, cancel.clone(), tx.clone());
-                        }
-                        Action::Cancel => cancel.store(true, Ordering::Relaxed),
+        if event::poll(Duration::from_millis(100)).map_err(|e| e.to_string())?
+            && let Event::Key(key) = event::read().map_err(|e| e.to_string())?
+            && key.kind == KeyEventKind::Press
+        {
+            match app.on_key(key) {
+                Action::None => {}
+                Action::Quit => break,
+                Action::Replan => {
+                    if let Some(scan) = &scan {
+                        replan(scan.clone(), app.level, tx.clone());
                     }
                 }
+                Action::Delete => {
+                    cancel.store(false, Ordering::Relaxed);
+                    delete(&app, cancel.clone(), tx.clone());
+                }
+                Action::Cancel => cancel.store(true, Ordering::Relaxed),
             }
         }
         drain(&rx, &mut app, &mut scan);

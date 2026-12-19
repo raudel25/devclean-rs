@@ -5,6 +5,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Building devclean needs Rust 1.100 or newer (it needed 1.85). The
+  dependencies are updated: ratatui 0.30, walkdir 3, plist 1.10.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added

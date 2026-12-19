@@ -2,7 +2,7 @@
 name = "devclean-rs"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.100"
 description = "Reclaims disk space from developer projects and Xcode, deleting only what can be regenerated"
 license = "MIT"
 # build.rs embeds toolchains/*.toml in the binary.
@@ -21,9 +21,9 @@ rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-walkdir = "2"
-# The interactive interface (`devclean -i`). 0.29: 0.30 needs Rust 1.88.
-ratatui = { version = "0.29", optional = true }
+walkdir = "3"
+# The interactive interface (`devclean -i`).
+ratatui = { version = "0.30", optional = true }
 
 [features]
 default = ["tui"]

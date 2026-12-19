@@ -247,10 +247,10 @@ impl Toolchain {
             if let Some(p) = PROTECTED.iter().find(|p| glob(last, p)) {
                 return Err(format!("Rule {path} of toolchain {name} would match {p}, which is never deleted"));
             }
-            if !path.contains('/') {
-                if let Some(m) = samples.iter().find(|m| glob(path, m)) {
-                    return Err(format!("Rule {path} of toolchain {name} would match its marker {m}"));
-                }
+            if !path.contains('/')
+                && let Some(m) = samples.iter().find(|m| glob(path, m))
+            {
+                return Err(format!("Rule {path} of toolchain {name} would match its marker {m}"));
             }
             if let Some(req) = &rule.requires {
                 check_pattern(req).map_err(|e| format!("Requirement {req} of toolchain {name} {e}"))?;

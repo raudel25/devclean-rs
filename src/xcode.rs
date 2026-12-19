@@ -174,7 +174,7 @@ fn archives(dir: &Path, age: Duration, now: SystemTime, items: &mut Vec<XItem>) 
         }
     }
     for mut list in by_app.into_values() {
-        list.sort_by(|a, b| b.0.cmp(&a.0));
+        list.sort_by_key(|(created, _)| std::cmp::Reverse(*created));
         for (created, path) in list.into_iter().skip(1) {
             if now.duration_since(created).is_ok_and(|d| d >= age) {
                 items.push(XItem::new("archives", path, None));
@@ -222,10 +222,10 @@ pub fn remove(item: &XItem) -> Result<(), String> {
         };
     }
     fsutil::remove(&item.path).map_err(|e| e.to_string())?;
-    if item.level.is_none() {
-        if let Some(day) = item.path.parent() {
-            let _ = std::fs::remove_dir(day);
-        }
+    if item.level.is_none()
+        && let Some(day) = item.path.parent()
+    {
+        let _ = std::fs::remove_dir(day);
     }
     Ok(())
 }
