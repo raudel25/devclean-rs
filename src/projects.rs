@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::fsutil::{self, children, exists};
+use serde::Serialize;
+
+use crate::fsutil::{self, children, exists, ser_opt_path, ser_path};
 use crate::git;
 use crate::level::Level;
 use crate::scan::Scan;
@@ -52,18 +54,20 @@ pub fn candidates(toolchain: &Toolchain, dir: &Path, level: Level) -> Vec<Candid
     out
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Item {
     pub category: String,
+    #[serde(serialize_with = "ser_path")]
     pub path: PathBuf,
     pub size: u64,
     /// The safety rule holds: git ignores it and tracks nothing inside it.
     pub safe: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct RepoPlan {
     /// None for projects outside any git repository, which are never cleaned.
+    #[serde(serialize_with = "ser_opt_path")]
     pub repo: Option<PathBuf>,
     pub items: Vec<Item>,
 }

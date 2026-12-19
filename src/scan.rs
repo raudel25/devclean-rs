@@ -52,6 +52,22 @@ impl Scan {
     }
 }
 
+impl Scan {
+    /// Repositories to look for worktrees in: every one found, plus the one
+    /// that holds each root, except linked worktrees (they belong to their
+    /// main one).
+    pub fn main_repos(&self, roots: &[PathBuf]) -> Vec<PathBuf> {
+        let mut repos: Vec<PathBuf> = self.repos.iter().cloned().collect();
+        for root in roots {
+            let holder = if root.join(".git").exists() { Some(root.clone()) } else { crate::git::repo_root(root) };
+            repos.extend(holder);
+        }
+        repos.sort();
+        repos.dedup();
+        repos.into_par_iter().filter(|r| !crate::git::is_linked_worktree(r)).collect()
+    }
+}
+
 pub fn scan_all(roots: &[PathBuf], registry: &Registry) -> Scan {
     let mut scan = roots.iter().map(|r| scan_dir(r, registry)).fold(Scan::default(), Scan::merge);
     scan.warnings.sort();

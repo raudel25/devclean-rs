@@ -1,12 +1,15 @@
-//! The commands: what they print and what they delete.
+//! The commands: what they print, as text or JSON. Deleting goes through
+//! `clean`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rayon::prelude::*;
+use serde_json::{Value, json};
 
-use crate::fsutil::{self, display, human};
+use crate::clean::{self, Outcome, Status};
+use crate::fsutil::{display, human};
 use crate::git;
 use crate::level::Level;
 use crate::projects::{self, RepoPlan};
@@ -26,6 +29,10 @@ fn roots_label(roots: &[PathBuf]) -> String {
     roots.iter().map(|r| display(r, None)).collect::<Vec<_>>().join(", ")
 }
 
+fn lossy(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
 /// The name of a repository: relative to the root, or the root's own name.
 fn repo_label(repo: &Path, base: Option<&Path>) -> String {
     if base == Some(repo) {
@@ -34,28 +41,43 @@ fn repo_label(repo: &Path, base: Option<&Path>) -> String {
     display(repo, base)
 }
 
-/// Repositories to look for worktrees in: every one found, plus the one that
-/// holds each root, except linked worktrees (they belong to their main one).
-fn main_repos(roots: &[PathBuf], scan: &scan::Scan) -> Vec<PathBuf> {
-    let mut repos: Vec<PathBuf> = scan.repos.iter().cloned().collect();
-    for root in roots {
-        let holder = if root.join(".git").exists() { Some(root.clone()) } else { git::repo_root(root) };
-        repos.extend(holder);
-    }
-    repos.sort();
-    repos.dedup();
-    repos.into_par_iter().filter(|r| !git::is_linked_worktree(r)).collect()
+fn print_json(value: &Value) {
+    println!("{}", serde_json::to_string_pretty(value).expect("JSON values always serialize"));
 }
 
-pub fn report(roots: &[PathBuf], registry: &Registry) {
+/// An outcome with the fields of its context (repository, category).
+fn with(outcome: &Outcome, extra: Value) -> Value {
+    let mut value = serde_json::to_value(outcome).expect("outcomes always serialize");
+    if let (Value::Object(map), Value::Object(extra)) = (&mut value, extra) {
+        map.extend(extra);
+    }
+    value
+}
+
+/// The word of an outcome in text output.
+fn verb(status: Status) -> &'static str {
+    match status {
+        Status::Freed => "freed",
+        Status::WouldFree => "would free",
+        Status::Kept => "kept",
+        Status::Skipped => "skipped",
+        Status::Stale => "stale",
+        Status::Failed => "failed",
+    }
+}
+
+pub fn report(roots: &[PathBuf], registry: &Registry, json: bool) {
     let base = base(roots);
-    println!("Scanning {} — reclaimable at level 'all', by category:", roots_label(roots));
-    println!();
+    if !json {
+        println!("Scanning {} — reclaimable at level 'all', by category:", roots_label(roots));
+        println!();
+    }
 
     let scan = scan::scan_all(roots, registry);
     warn(&scan);
     let plans = projects::plan(&scan, Level::All);
-    let worktrees: BTreeMap<PathBuf, usize> = main_repos(roots, &scan)
+    let worktrees: BTreeMap<PathBuf, usize> = scan
+        .main_repos(roots)
         .into_par_iter()
         .map(|r| {
             let n = git::worktrees(&r).len();
@@ -63,14 +85,43 @@ pub fn report(roots: &[PathBuf], registry: &Registry) {
         })
         .filter(|(_, n)| *n > 0)
         .collect();
+    let with_items: Vec<&PathBuf> = plans.iter().filter_map(|p| p.repo.as_ref()).collect();
+    let only_worktrees: Vec<(&PathBuf, &usize)> = worktrees.iter().filter(|(r, _)| !with_items.contains(r)).collect();
+    let total: u64 = plans.iter().filter(|p| p.repo.is_some()).map(RepoPlan::reclaimable).sum();
+    let shown = with_items.len() + only_worktrees.len();
 
-    let mut total = 0;
-    let mut shown = 0;
+    if json {
+        let mut repos: Vec<Value> = plans
+            .iter()
+            .map(|plan| {
+                let n = plan.repo.as_ref().and_then(|r| worktrees.get(r)).copied().unwrap_or(0);
+                json!({
+                    "repo": plan.repo.as_ref().map(|r| r.to_string_lossy()),
+                    "reclaimable": if plan.repo.is_some() { plan.reclaimable() } else { 0 },
+                    "kept": plan.kept(),
+                    "worktrees": n,
+                    "items": plan.items,
+                })
+            })
+            .collect();
+        repos.extend(only_worktrees.iter().map(|(repo, n)| {
+            json!({ "repo": repo.to_string_lossy(), "reclaimable": 0, "kept": 0, "worktrees": n, "items": [] })
+        }));
+        print_json(&json!({
+            "roots": lossy(roots),
+            "level": Level::All,
+            "repos": repos,
+            "reclaimable": total,
+            "repositories": shown,
+            "scanned": scan.repos.len(),
+            "warnings": scan.warnings,
+        }));
+        return;
+    }
+
     for plan in &plans {
         match &plan.repo {
             Some(repo) => {
-                total += plan.reclaimable();
-                shown += 1;
                 println!("{:<48} {:>8}", repo_label(repo, base), human(plan.reclaimable()));
                 print_categories(plan, true);
                 if plan.kept() > 0 {
@@ -87,9 +138,7 @@ pub fn report(roots: &[PathBuf], registry: &Registry) {
         }
         println!();
     }
-    let with_items: Vec<&PathBuf> = plans.iter().filter_map(|p| p.repo.as_ref()).collect();
-    for (repo, n) in worktrees.iter().filter(|(r, _)| !with_items.contains(r)) {
-        shown += 1;
+    for (repo, n) in &only_worktrees {
         println!("{:<48} {:>8}", repo_label(repo, base), "-");
         println!("  {:<24} {:>8}", "extra worktrees", n);
         println!();
@@ -112,48 +161,61 @@ fn print_categories(plan: &RepoPlan, only_safe: bool) {
     }
 }
 
-pub fn clean(roots: &[PathBuf], level: Level, dry: bool, registry: &Registry) {
+pub fn clean(roots: &[PathBuf], level: Level, dry: bool, registry: &Registry, json: bool) {
     let base = base(roots);
-    if dry {
-        println!("DRY RUN — nothing will be deleted.");
+    if !json {
+        if dry {
+            println!("DRY RUN — nothing will be deleted.");
+        }
+        println!("Cleaning {} at level '{}'.", roots_label(roots), level.name());
+        println!();
     }
-    println!("Cleaning {} at level '{}'.", roots_label(roots), level.name());
-    println!();
 
     let scan = scan::scan_all(roots, registry);
     warn(&scan);
     let plans = projects::plan(&scan, level);
     let mut freed = 0;
+    let mut results = Vec::new();
     for plan in &plans {
-        let Some(repo) = &plan.repo else {
-            println!("outside git — skipped ({} paths, {})", plan.items.len(), human(plan.total()));
-            for item in &plan.items {
-                println!("    skipped     {:<55} {:>8}", display(&item.path, base), human(item.size));
-            }
-            println!();
-            continue;
-        };
-        println!("{}", repo_label(repo, base));
-        for item in &plan.items {
-            let rel = display(&item.path, Some(repo));
-            if !item.safe {
-                println!("    kept        {rel:<55} not gitignored");
-            } else if dry {
-                freed += item.size;
-                println!("    would free  {rel:<55} {:>8}", human(item.size));
-            } else {
-                match fsutil::remove(&item.path) {
-                    Ok(()) => {
-                        freed += item.size;
-                        println!("    freed       {rel:<55} {:>8}", human(item.size));
-                    }
-                    Err(e) => println!("    failed      {rel:<55} {e}"),
-                }
+        if !json {
+            match &plan.repo {
+                Some(repo) => println!("{}", repo_label(repo, base)),
+                None => println!("outside git — skipped ({} paths, {})", plan.items.len(), human(plan.total())),
             }
         }
-        println!();
+        for item in &plan.items {
+            let outcome = clean::project_item(item, dry);
+            freed += outcome.freed();
+            if json {
+                results.push(with(&outcome, json!({
+                    "repo": plan.repo.as_ref().map(|r| r.to_string_lossy()),
+                    "category": item.category,
+                })));
+                continue;
+            }
+            let rel = display(&item.path, plan.repo.as_deref().or(base));
+            let detail = match (outcome.status, &outcome.reason) {
+                (Status::Kept | Status::Failed, Some(reason)) => reason.clone(),
+                _ => format!("{:>8}", human(outcome.size)),
+            };
+            println!("    {:<11} {rel:<55} {detail}", verb(outcome.status));
+        }
+        if !json {
+            println!();
+        }
     }
 
+    if json {
+        print_json(&json!({
+            "roots": lossy(roots),
+            "level": level,
+            "dry_run": dry,
+            "items": results,
+            "freed": freed,
+            "warnings": scan.warnings,
+        }));
+        return;
+    }
     if dry {
         println!("Would free {}.", human(freed));
         return;
@@ -166,53 +228,59 @@ pub fn clean(roots: &[PathBuf], level: Level, dry: bool, registry: &Registry) {
     }
 }
 
-pub fn worktrees(roots: &[PathBuf], dry: bool, force: bool, registry: &Registry) {
+pub fn worktrees(roots: &[PathBuf], dry: bool, force: bool, registry: &Registry, json: bool) {
     let base = base(roots);
-    if dry {
-        println!("DRY RUN — nothing will be deleted.");
+    if !json {
+        if dry {
+            println!("DRY RUN — nothing will be deleted.");
+        }
+        println!("Removing extra git worktrees under {}.", roots_label(roots));
+        println!();
     }
-    println!("Removing extra git worktrees under {}.", roots_label(roots));
-    println!();
 
     let scan = scan::scan_all(roots, registry);
     warn(&scan);
     let mut freed = 0;
     let mut found = false;
-    for repo in main_repos(roots, &scan) {
-        let list = git::worktrees(&repo);
-        if list.is_empty() {
+    let mut results = Vec::new();
+    for repo in scan.main_repos(roots) {
+        let outcomes = clean::worktrees(&repo, dry, force);
+        if outcomes.is_empty() {
             continue;
         }
         found = true;
-        println!("{}", repo_label(&repo, base));
-        for wt in list {
-            let shown = display(&wt, None);
-            if !wt.is_dir() {
-                println!("    stale       {shown}");
-                continue;
-            }
-            if !force && git::is_dirty(&wt) {
-                println!("    skipped     {shown:<55} dirty (use --force)");
-                continue;
-            }
-            let size = fsutil::disk_usage(&wt);
-            if dry {
-                freed += size;
-                println!("    would free  {shown:<55} {:>8}", human(size));
-                continue;
-            }
-            match git::remove_worktree(&repo, &wt) {
-                Ok(()) => {
-                    freed += size;
-                    println!("    freed       {shown:<55} {:>8}", human(size));
-                }
-                Err(e) => println!("    failed      {shown:<55} {e}"),
-            }
+        if !json {
+            println!("{}", repo_label(&repo, base));
         }
-        if !dry {
-            git::prune_worktrees(&repo);
+        for outcome in &outcomes {
+            freed += outcome.freed();
+            if json {
+                results.push(with(outcome, json!({ "repo": repo.to_string_lossy() })));
+                continue;
+            }
+            let shown = display(&outcome.path, None);
+            let line = match outcome.status {
+                Status::Stale => shown,
+                Status::Skipped => format!("{shown:<55} dirty (use --force)"),
+                Status::Failed => format!("{shown:<55} {}", outcome.reason.as_deref().unwrap_or_default()),
+                _ => format!("{shown:<55} {:>8}", human(outcome.size)),
+            };
+            println!("    {:<11} {line}", verb(outcome.status));
         }
-        println!();
+        if !json {
+            println!();
+        }
+    }
+    if json {
+        print_json(&json!({
+            "roots": lossy(roots),
+            "dry_run": dry,
+            "force": force,
+            "worktrees": results,
+            "freed": freed,
+            "warnings": scan.warnings,
+        }));
+        return;
     }
     if !found {
         println!("No extra worktrees.");
@@ -227,48 +295,63 @@ pub struct XcodeOptions {
     pub dry: bool,
     pub archives: bool,
     pub older_than_days: u64,
+    pub json: bool,
 }
 
 pub fn xcode(library: &Path, options: &XcodeOptions) {
     let age = Duration::from_secs(options.older_than_days * 24 * 60 * 60);
     let items = xcode::plan(library, age, true);
     let Some(level) = options.level else {
-        xcode_report(library, &items, options.older_than_days);
+        xcode_report(library, &items, options.older_than_days, options.json);
         return;
     };
 
-    if options.dry {
-        println!("DRY RUN — nothing will be deleted.");
-    } else if xcode::xcode_running() {
-        println!("Warning: Xcode is running; it may recreate or hold some of these files.");
-    }
-    println!(
-        "Cleaning Xcode data at level '{}'{}.",
-        level.name(),
-        if options.archives { format!(", with archives older than {} days", options.older_than_days) } else { String::new() }
-    );
-    println!();
-
-    let mut freed = 0;
-    let mut any = false;
-    for item in items.iter().filter(|i| i.selected(level, options.archives)) {
-        any = true;
-        let shown = display(&item.path, Some(library));
-        let label = format!("{:<24} {}", item.category, shown);
+    let running = !options.dry && xcode::xcode_running();
+    if !options.json {
         if options.dry {
-            freed += item.size;
-            println!("    would free  {label:<79} {:>8}", human(item.size));
+            println!("DRY RUN — nothing will be deleted.");
+        } else if running {
+            println!("Warning: Xcode is running; it may recreate or hold some of these files.");
+        }
+        println!(
+            "Cleaning Xcode data at level '{}'{}.",
+            level.name(),
+            if options.archives { format!(", with archives older than {} days", options.older_than_days) } else { String::new() }
+        );
+        println!();
+    }
+
+    let selected: Vec<&xcode::XItem> = items.iter().filter(|i| i.selected(level, options.archives)).collect();
+    let mut freed = 0;
+    let mut results = Vec::new();
+    for item in &selected {
+        let outcome = clean::xcode_item(item, options.dry);
+        freed += outcome.freed();
+        if options.json {
+            results.push(with(&outcome, json!({ "category": item.category })));
             continue;
         }
-        match xcode::remove(item) {
-            Ok(()) => {
-                freed += item.size;
-                println!("    freed       {label:<79} {:>8}", human(item.size));
-            }
-            Err(e) => println!("    failed      {label:<79} {e}"),
-        }
+        let label = format!("{:<24} {}", item.category, display(&item.path, Some(library)));
+        let detail = match &outcome.reason {
+            Some(reason) => reason.clone(),
+            None => format!("{:>8}", human(outcome.size)),
+        };
+        println!("    {:<11} {label:<79} {detail}", verb(outcome.status));
     }
-    if !any {
+    if options.json {
+        print_json(&json!({
+            "library": library.to_string_lossy(),
+            "level": level,
+            "dry_run": options.dry,
+            "archives": options.archives,
+            "older_than_days": options.older_than_days,
+            "xcode_running": running,
+            "items": results,
+            "freed": freed,
+        }));
+        return;
+    }
+    if selected.is_empty() {
         println!("Nothing to clean.");
         return;
     }
@@ -276,7 +359,20 @@ pub fn xcode(library: &Path, options: &XcodeOptions) {
     println!("{} {}.", if options.dry { "Would free" } else { "Freed" }, human(freed));
 }
 
-fn xcode_report(library: &Path, items: &[xcode::XItem], older_than_days: u64) {
+fn xcode_report(library: &Path, items: &[xcode::XItem], older_than_days: u64, json: bool) {
+    if json {
+        let total = |level| -> u64 { items.iter().filter(|i| i.selected(level, false)).map(|i| i.size).sum() };
+        let archives: u64 = items.iter().filter(|i| i.level.is_none()).map(|i| i.size).sum();
+        print_json(&json!({
+            "library": library.to_string_lossy(),
+            "older_than_days": older_than_days,
+            "items": items,
+            "light": total(Level::Light),
+            "build": total(Level::Build),
+            "archives": archives,
+        }));
+        return;
+    }
     println!("Xcode data in {} — reclaimable by category:", display(&library.join("Developer"), None));
     println!();
     if items.is_empty() {
@@ -322,7 +418,34 @@ fn warn(scan: &scan::Scan) {
 }
 
 /// The table of `toolchains`: markers, then the paths of each level.
-pub fn toolchains(registry: &Registry) {
+pub fn toolchains(registry: &Registry, json: bool) {
+    if json {
+        let list: Vec<Value> = registry
+            .toolchains
+            .iter()
+            .map(|t| {
+                let rules: Vec<Value> = t
+                    .rules
+                    .iter()
+                    .map(|r| json!({ "level": r.level, "path": r.path, "deps": r.deps, "requires": r.requires }))
+                    .collect();
+                let source = match &t.source {
+                    Source::Builtin => Value::Null,
+                    Source::User(p) | Source::Project(p) => p.to_string_lossy().into(),
+                };
+                json!({
+                    "name": t.name,
+                    "markers": t.markers,
+                    "rules": rules,
+                    "anywhere": t.anywhere,
+                    "origin": t.source.label(),
+                    "source": source,
+                })
+            })
+            .collect();
+        print_json(&Value::Array(list));
+        return;
+    }
     for t in &registry.toolchains {
         let origin = match &t.source {
             Source::Builtin => String::new(),
@@ -362,10 +485,10 @@ pub fn check_toolchains(file: &Path, on: Option<&Path>) -> Result<(), String> {
     registry.apply(config);
     println!("{} is valid: {} toolchain(s).", display(file, None), registry.toolchains.len());
     println!();
-    toolchains(&registry);
+    toolchains(&registry, false);
     if let Some(dir) = on {
         println!();
-        clean(&[dir.to_path_buf()], Level::All, true, &registry);
+        clean(&[dir.to_path_buf()], Level::All, true, &registry, false);
     }
     Ok(())
 }

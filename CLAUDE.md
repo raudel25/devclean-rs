@@ -18,9 +18,11 @@ cargo run -- worktrees -n ~/MyProjects
 cargo run -- toolchains               # the table of toolchains and their paths
 cargo run -- toolchains check f.toml --on dir   # validate a toolchain file, dry run with it
 cargo run -- xcode                    # Xcode report (macOS); `xcode build -n`, `--archives`
+cargo run -- -i -n ~/MyProjects       # the interactive interface, as a dry run
+cargo build --no-default-features     # without the interactive interface
 ```
 
-Never run a level or `worktrees` without `-n` on the user's real directories,
+Never run `-i`, a level or `worktrees` without `-n` on the user's real directories,
 or `xcode <level>` without `-n`, unless the user asks: it deletes.
 
 ## Layout
@@ -31,7 +33,9 @@ toolchain.schema.json   JSON Schema of toolchain files, for editors (#:schema)
 toolchains/     the built-in toolchains, one TOML file each
 src/
   main.rs       CLI (clap): subcommands, path resolution, exit codes
-  commands.rs   report, clean, worktrees and xcode: what they print and delete
+  commands.rs   report, clean, worktrees and xcode: what they print (text or --json)
+  clean.rs      the only module that deletes: checks the safety rules again
+                right before deleting; returns an Outcome (status, reason)
   toolchains.rs toolchain files: parsing, validation (PROTECTED, check_pattern)
                 and the Registry (built in < user config < .devclean.toml)
   scan.rs       parallel walk: markers -> projects, .git -> repos, __pycache__;
@@ -39,7 +43,12 @@ src/
   projects.rs   candidates(toolchain, dir, level): expands the table's patterns;
                 plan(): sizes, safety and grouping by repository
   git.rs        the safety rule (check-ignore + ls-files) and worktrees
+                (Scan::main_repos in scan.rs: where to look for them)
   xcode.rs      Xcode data and its rules; simulators through xcrun simctl
+  tui/          `devclean -i` (feature `tui`, ratatui 0.29: 0.30 needs Rust 1.88)
+    app.rs      the state and what each key does, testable without a terminal
+    ui.rs       drawing (tests render it with TestBackend)
+    mod.rs      the event loop; scan, plan and delete in background threads
   fsutil.rs     disk usage (allocated blocks, hard links once), human sizes, paths
   level.rs      Level: light < build < all
 tests/
@@ -132,5 +141,9 @@ its own rule, never through the git rule.
   functions take the `Library` directory as an argument.
 - Keep it working on Linux: macOS-only code is behind `cfg!(target_os =
   "macos")` at the command level, and its rules stay testable on Linux.
+- Nothing outside `clean.rs` deletes; a front end (the CLI, a future TUI or
+  GUI) plans with `projects`, `git` and `xcode`, then deletes through `clean`.
+  Library types that a front end shows derive `Serialize`; paths serialize
+  with `fsutil::ser_path`.
 - Commit messages are short and lowercase, describing the change.
 - Record user-visible changes in `CHANGELOG.md`.

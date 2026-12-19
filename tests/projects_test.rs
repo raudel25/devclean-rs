@@ -204,6 +204,149 @@ fn missing_path_is_an_error() {
     assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "devclean: /no/such/dir does not exist");
 }
 
+#[test]
+fn deleting_checks_the_safety_rule_again() {
+    use devclean_rs::clean::{self, Status};
+    let (_tmp, root) = tempdir();
+    let repo = sample_repo(&root);
+    write(&root.join("loose/Cargo.toml"), "[package]\n");
+    write(&root.join("loose/target/x"), "x");
+    let plans = projects::plan(&scan::scan_dir(&root, &Registry::builtin()), Level::Build);
+    let item = |path: &Path| plans.iter().flat_map(|p| &p.items).find(|i| i.path == path).unwrap().clone();
+
+    // the plan went stale: target/ is no longer ignored
+    let target = item(&repo.join("target"));
+    assert!(target.safe);
+    write(&repo.join(".gitignore"), "node_modules/\n.next/\n");
+    let outcome = clean::project_item(&target, false);
+    assert_eq!(outcome.status, Status::Kept);
+    assert!(repo.join("target/debug/app").exists());
+
+    // a front end that marks paths safe cannot delete them
+    let mut build = item(&repo.join("web/build"));
+    build.safe = true;
+    assert_eq!(clean::project_item(&build, false).status, Status::Kept);
+    assert!(repo.join("web/build/out.js").exists());
+    let mut loose = item(&root.join("loose/target"));
+    loose.safe = true;
+    assert_eq!(clean::project_item(&loose, false).status, Status::Skipped);
+    assert!(root.join("loose/target/x").exists());
+
+    let next = item(&repo.join("web/.next"));
+    assert_eq!(clean::project_item(&next, true).status, Status::WouldFree);
+    assert!(repo.join("web/.next").exists());
+    assert_eq!(clean::project_item(&next, false).status, Status::Freed);
+    assert!(!repo.join("web/.next").exists());
+}
+
+fn json(args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&devclean(args)).unwrap()
+}
+
+/// (path relative to `root`, status) of each item of a JSON result.
+fn statuses(items: &serde_json::Value, root: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            let path = Path::new(i["path"].as_str().unwrap()).strip_prefix(root).unwrap().display().to_string();
+            (path, i["status"].as_str().unwrap().to_string())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn json_output_of_report_and_clean() {
+    let (_tmp, root) = tempdir();
+    let repo = sample_repo(&root);
+    write(&root.join("loose/Cargo.toml"), "[package]\n");
+    write(&root.join("loose/target/x"), "x");
+    let r = root.to_str().unwrap();
+
+    let report = json(&["report", "--json", r]);
+    assert_eq!(report["level"], "all");
+    let repos = report["repos"].as_array().unwrap();
+    assert_eq!(repos.len(), 2);
+    assert_eq!(repos[0]["repo"], repo.to_str().unwrap());
+    assert!(repos[0]["kept"].as_u64().unwrap() > 0);
+    assert!(repos[1]["repo"].is_null());
+    let item = &repos[0]["items"][0];
+    assert!(item["category"].is_string() && item["size"].is_u64() && item["safe"].is_boolean());
+
+    let dry = json(&["all", "-n", "--json", r]);
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(
+        statuses(&dry["items"], &root),
+        vec![
+            ("app/target".into(), "would_free".into()),
+            ("app/web/.next".into(), "would_free".into()),
+            ("app/web/build".into(), "kept".into()),
+            ("app/web/node_modules".into(), "would_free".into()),
+            ("loose/target".into(), "skipped".into()),
+        ]
+    );
+    assert!(repo.join("target").exists());
+
+    let done = json(&["all", "--json", r]);
+    assert_eq!(done["freed"], dry["freed"]);
+    assert!(statuses(&done["items"], &root).contains(&("app/target".into(), "freed".into())));
+    assert!(!repo.join("target").exists());
+    assert!(repo.join("web/build/out.js").exists());
+    assert!(root.join("loose/target/x").exists());
+}
+
+#[test]
+fn json_output_of_worktrees_and_toolchains() {
+    let (_tmp, root) = tempdir();
+    let repo = root.join("repo");
+    write(&repo.join("README"), "x");
+    git(&repo, &["init", "-q"]);
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let dirty_wt = root.join("wt-dirty");
+    git(&repo, &["worktree", "add", "-q", "-b", "b", dirty_wt.to_str().unwrap()]);
+    write(&dirty_wt.join("new"), "x");
+
+    let out = json(&["worktrees", "--json", repo.to_str().unwrap()]);
+    assert_eq!(statuses(&out["worktrees"], &root), vec![("wt-dirty".into(), "skipped".into())]);
+    assert_eq!(out["worktrees"][0]["reason"], "dirty");
+    assert!(dirty_wt.exists());
+
+    let list = json(&["toolchains", "--json"]);
+    let rust = list.as_array().unwrap().iter().find(|t| t["name"] == "rust").unwrap();
+    assert_eq!(rust["origin"], "built in");
+    assert!(rust["rules"].as_array().unwrap().iter().any(|r| r["path"] == "target" && r["level"] == "build"));
+}
+
+#[test]
+fn interactive_needs_a_terminal_and_its_flags_need_it() {
+    let (_tmp, root) = tempdir();
+    let repo = sample_repo(&root);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_devclean"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", "/nonexistent/devclean-test")
+            .output()
+            .unwrap()
+    };
+    let out = run(&["-i", root.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    if cfg!(feature = "tui") {
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "devclean: The interactive interface needs a terminal; use report or a level instead"
+        );
+    }
+    assert!(repo.join("target").exists());
+    // paths and -n at the top only go with -i
+    assert!(!run(&[root.to_str().unwrap()]).status.success());
+    assert!(!run(&["-n"]).status.success());
+    assert!(run(&["report", root.to_str().unwrap()]).status.success());
+}
+
 /// A git repository at `root/name` that ignores the given patterns.
 fn repo_ignoring(root: &Path, name: &str, ignore: &str) -> PathBuf {
     let repo = root.join(name);

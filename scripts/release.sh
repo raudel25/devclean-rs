@@ -76,7 +76,10 @@ trap - ERR
 
 git push -q origin develop
 if $first_release; then
+    # a commit of its own: GitHub runs no workflow for a push whose last
+    # commit says [skip ci], as the release commit of develop does
     git checkout -q -B main develop
+    git commit -q --allow-empty -m "Release v$new"
 else
     git checkout -q -B main origin/main
     git merge -q --no-ff develop -m "Release v$new"
